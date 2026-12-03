@@ -22,7 +22,22 @@ final class AudioRig {
     private lazy var drone = AVAudioUnitSampler()
     private lazy var droneMix = AVAudioMixerNode()
     private let queue = DispatchQueue(label: "app.gkeys.audio", qos: .userInteractive)
-    private let soundbank = Bundle.main.url(forResource: "GKeys", withExtension: "sf2")
+    private let soundbank = AudioRig.findSoundbank()
+
+    /// Finds GKeys.sf2 in the app bundle (Xcode) or in a nested resource
+    /// bundle (Swift Playgrounds / Swift package builds).
+    private static func findSoundbank() -> URL? {
+        if let url = Bundle.main.url(forResource: "GKeys", withExtension: "sf2") { return url }
+        for bundle in Bundle.allBundles + Bundle.allFrameworks {
+            if let url = bundle.url(forResource: "GKeys", withExtension: "sf2") { return url }
+        }
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: Bundle.main.bundleURL, includingPropertiesForKeys: nil)) ?? []
+        for item in items where item.pathExtension == "bundle" {
+            if let url = Bundle(url: item)?.url(forResource: "GKeys", withExtension: "sf2") { return url }
+        }
+        return nil
+    }
     private var currentBank = 0
     private var song: Song?
     private var droneKey: Int?

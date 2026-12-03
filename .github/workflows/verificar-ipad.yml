@@ -2,7 +2,7 @@ name: Verificar compilacion iPad
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, nueva-apariencia]
 jobs:
   build:
     runs-on: macos-15
@@ -15,3 +15,14 @@ jobs:
       - name: Compilar para iPad (sin firmar)
         run: |
           xcodebuild -project GKeys.xcodeproj -scheme GKeys -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Crear proyecto de Swift Playgrounds
+        run: bash herramientas/crear-swiftpm.sh
+      - name: Compilar el proyecto de Swift Playgrounds (sin firmar)
+        working-directory: build/G-KEYS.swiftpm
+        run: |
+          xcodebuild -scheme G-KEYS -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Guardar G-KEYS.swiftpm.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: G-KEYS-swiftpm
+          path: build/G-KEYS.swiftpm.zip

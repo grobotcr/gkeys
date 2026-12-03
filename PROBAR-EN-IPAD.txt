@@ -1,0 +1,25 @@
+PROBAR G-KEYS EN EL IPAD SIN MAC NI APPLE DEVELOPER
+
+Se usa la app gratuita Swift Playgrounds de Apple, que compila y abre la app
+directamente en el iPad.
+
+1. Instala "Swift Playgrounds" desde el App Store del iPad (es gratis).
+2. Descarga G-KEYS.swiftpm.zip en el iPad y guárdalo en la app Archivos.
+   (GitHub > Actions > la última ejecución verde > Artifacts > G-KEYS-swiftpm,
+   o el archivo que te pasaron directamente.)
+3. En Archivos, toca el .zip para descomprimirlo. Aparece la carpeta
+   G-KEYS.swiftpm.
+4. Toca G-KEYS.swiftpm: se abre en Swift Playgrounds.
+5. Toca el botón de reproducir (▶) arriba. La app se compila y se abre.
+   Para verla en pantalla completa, toca el botón de pantalla completa de
+   la vista previa.
+
+Notas
+- La app corre dentro de Swift Playgrounds; no queda como ícono propio en la
+  pantalla de inicio.
+- El teclado MIDI (Oxygen 61) y la interfaz de audio (Focusrite) se conectan
+  igual que antes, por USB-C con un hub con alimentación.
+- Las canciones se guardan entre sesiones dentro de Swift Playgrounds.
+- Para tener la app instalada como cualquier otra, hace falta una Mac con
+  Xcode (gratis, se reinstala cada 7 días) o Apple Developer.
+- Para crear el paquete en una Mac: bash herramientas/crear-swiftpm.sh
