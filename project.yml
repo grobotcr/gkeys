@@ -1,0 +1,23 @@
+name: GKeys
+options:
+  bundleIdPrefix: app.gkeys.live
+  deploymentTarget:
+    iOS: '17.0'
+targets:
+  GKeys:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - Resources/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gkeys.live.GKeys
+        PRODUCT_NAME: G-KEYS
+        TARGETED_DEVICE_FAMILY: '2'
+        SWIFT_VERSION: '5.9'
+        GENERATE_INFOPLIST_FILE: 'NO'
+        INFOPLIST_FILE: App/Resources/Info.plist
+        SUPPORTS_MACCATALYST: 'NO'
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

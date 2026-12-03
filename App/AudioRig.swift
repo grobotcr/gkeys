@@ -1,0 +1,356 @@
+import AVFoundation
+import CoreMIDI
+import Foundation
+
+struct AudioRouteInfo {
+    var output: String
+    var inputs: String
+    var channels: Int
+    var sampleRate: Int
+    var bufferMs: Int
+    var usb: Bool
+}
+
+/// All instrument and MIDI state is confined to the audio control queue.
+final class AudioRig {
+    private lazy var engine = AVAudioEngine()
+    private lazy var banks = (0..<2).map { _ in (0..<2).map { _ in AVAudioUnitSampler() } }
+    private lazy var mixers = (0..<2).map { _ in AVAudioMixerNode() }
+    private lazy var drone = AVAudioUnitSampler()
+    private lazy var droneMix = AVAudioMixerNode()
+    private let queue = DispatchQueue(label: "app.gkeys.audio", qos: .userInteractive)
+    private let soundbank = Bundle.main.url(forResource: "GKeys", withExtension: "sf2")
+    private var currentBank = 0
+    private var song: Song?
+    private var droneKey: Int?
+    private var fading = false
+    private var pendingSong: Song?
+    private var masterVolume = 0.8
+    private var padLevel = 0.18
+    private var noteCount = 0
+    var onControl: ((UInt8, UInt8) -> Void)?
+    var onNotes: ((Int) -> Void)?
+    var onError: ((String) -> Void)?
+    var onRoute: ((AudioRouteInfo) -> Void)?
+
+    init() {
+        // Keep the Swift Playground UI responsive while the audio units initialize.
+        queue.async { [weak self] in self?.configure() }
+    }
+
+    private func configure() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setPreferredSampleRate(48_000)
+            try session.setPreferredIOBufferDuration(0.005)
+            try session.setActive(true)
+            for i in 0..<2 {
+                engine.attach(mixers[i])
+                for sampler in banks[i] {
+                    engine.attach(sampler)
+                    engine.connect(sampler, to: mixers[i], format: nil)
+                }
+                engine.connect(mixers[i], to: engine.mainMixerNode, format: nil)
+                mixers[i].outputVolume = 0
+            }
+            engine.attach(drone)
+            engine.attach(droneMix)
+            engine.connect(drone, to: droneMix, format: nil)
+            engine.connect(droneMix, to: engine.mainMixerNode, format: nil)
+            if let soundbank {
+                try drone.loadSoundBankInstrument(at: soundbank, program: 2, bankMSB: 0x79, bankLSB: 0)
+            }
+            droneMix.outputVolume = Float(padLevel)
+            engine.mainMixerNode.outputVolume = Float(masterVolume)
+            try engine.start()
+        } catch {
+            DispatchQueue.main.async { [weak self] in self?.onError?("Audio: \(error.localizedDescription)") }
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(restartAudio),
+                                               name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(restartAudio),
+                                               name: .AVAudioEngineConfigurationChange, object: engine)
+        NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChanged),
+                                               name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc private func restartAudio() {
+        queue.async { [weak self] in
+            guard let self, !self.engine.isRunning else { return }
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                try self.engine.start()
+                self.publishRoute()
+            } catch {
+                DispatchQueue.main.async { self.onError?("Reconecta la salida de audio: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    @objc private func audioRouteChanged() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if !self.engine.isRunning { self.restartAudio() }
+            self.publishRoute()
+        }
+    }
+
+    func refreshRoute() { queue.async { [weak self] in self?.publishRoute() } }
+
+    private func publishRoute() {
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs
+        let info = AudioRouteInfo(
+            output: outputs.map(\.portName).joined(separator: " + ").isEmpty ? "Sin salida" : outputs.map(\.portName).joined(separator: " + "),
+            inputs: session.currentRoute.inputs.map(\.portName).joined(separator: " + "),
+            channels: session.outputNumberOfChannels,
+            sampleRate: Int(session.sampleRate),
+            bufferMs: Int((session.ioBufferDuration * 1000).rounded()),
+            usb: outputs.contains { $0.portType == .usbAudio }
+        )
+        DispatchQueue.main.async { [weak self] in self?.onRoute?(info) }
+    }
+
+    func setBuffer(milliseconds: Int) {
+        queue.async { [weak self] in
+            do {
+                try AVAudioSession.sharedInstance().setPreferredIOBufferDuration(Double(milliseconds) / 1000)
+                self?.publishRoute()
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo ajustar el búfer: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    func testOutput() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let sampler = banks[currentBank][0]
+            sampler.startNote(60, withVelocity: 90, onChannel: 0)
+            queue.asyncAfter(deadline: .now() + 0.5) { sampler.stopNote(60, onChannel: 0) }
+        }
+    }
+    func previewNote(_ note: UInt8) {
+        receive([0x90, note, 95])
+        queue.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.parse([0x80, note, 0]) }
+    }
+
+    func select(_ newSong: Song) {
+        queue.async { [weak self] in self?.load(newSong) }
+    }
+
+    private func load(_ newSong: Song) {
+        guard !fading else { pendingSong = newSong; return }
+        guard let soundbank else {
+            DispatchQueue.main.async { [weak self] in self?.onError?("No se encontró el banco de sonidos.") }
+            return
+        }
+        let next = 1 - currentBank
+        let layers = [newSong.first, newSong.second]
+        do {
+            for index in 0..<2 {
+                try banks[next][index].loadSoundBankInstrument(
+                    at: soundbank, program: UInt8(layers[index].instrument.rawValue), bankMSB: 0x79, bankLSB: 0)
+                banks[next][index].volume = Float(layers[index].volume)
+            }
+        } catch {
+            DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar el sonido: \(error.localizedDescription)") }
+            return
+        }
+        let old = currentBank
+        let hadSong = song != nil
+        song = newSong
+        currentBank = next
+        if !hadSong {
+            mixers[next].outputVolume = 1
+            return
+        }
+        fading = true
+        let steps = 20
+        for n in 1...steps {
+            queue.asyncAfter(deadline: .now() + Double(n) * 0.025) { [weak self] in
+                guard let self else { return }
+                self.mixers[next].outputVolume = Float(n) / Float(steps)
+                self.mixers[old].outputVolume = 1 - Float(n) / Float(steps)
+                if n == steps {
+                    for sampler in self.banks[old] {
+                        for channel in UInt8(0)...UInt8(15) {
+                            sampler.sendController(123, withValue: 0, onChannel: channel)
+                        }
+                    }
+                    self.fading = false
+                    if let pending = self.pendingSong {
+                        self.pendingSong = nil
+                        self.load(pending)
+                    }
+                }
+            }
+        }
+    }
+
+    func setMaster(_ value: Double) {
+        queue.async { [weak self] in
+            self?.masterVolume = value
+            self?.engine.mainMixerNode.outputVolume = Float(value)
+        }
+    }
+    func setPadLevel(_ value: Double) {
+        queue.async { [weak self] in
+            self?.padLevel = value
+            self?.droneMix.outputVolume = Float(value)
+        }
+    }
+    func setLayer(_ index: Int, volume: Double) {
+        queue.async { [weak self] in
+            guard let self, (0..<2).contains(index) else { return }
+            self.banks[self.currentBank][index].volume = Float(volume)
+        }
+    }
+    func updatePlayingSong(_ updated: Song) {
+        queue.async { [weak self] in
+            guard self?.song?.id == updated.id else { return }
+            self?.song = updated
+        }
+    }
+    func setDrone(_ key: Int?) {
+        queue.async { [weak self] in
+            if let prior = self?.droneKey {
+                for offset in [0, 7, 12] { self?.drone.stopNote(UInt8(prior + offset), onChannel: 0) }
+            }
+            self?.droneKey = key
+            if let key {
+                for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
+                    self?.drone.startNote(UInt8(key + offset), withVelocity: velocity, onChannel: 0)
+                }
+            }
+        }
+    }
+
+    func panic() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for bank in banks {
+                for sampler in bank {
+                    for channel in UInt8(0)...UInt8(15) {
+                        sampler.sendController(64, withValue: 0, onChannel: channel)
+                        sampler.sendController(120, withValue: 0, onChannel: channel)
+                    }
+                }
+            }
+            for offset in [0, 7, 12] {
+                if let key = droneKey { drone.stopNote(UInt8(key + offset), onChannel: 0) }
+            }
+            droneKey = nil
+            noteCount = 0
+            DispatchQueue.main.async { [weak self] in self?.onNotes?(0) }
+        }
+    }
+
+    func receive(_ bytes: [UInt8]) {
+        queue.async { [weak self] in self?.parse(bytes) }
+    }
+    private func parse(_ bytes: [UInt8]) {
+        var index = 0
+        var status: UInt8 = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte >= 0xF8 { index += 1; continue }
+            if byte >= 0xF0 { status = 0; index += 1; continue }
+            if byte & 0x80 != 0 { status = byte; index += 1 }
+            if status == 0 { index += 1; continue }
+            let kind = status & 0xF0
+            let count = kind == 0xC0 || kind == 0xD0 ? 1 : 2
+            guard index + count <= bytes.count else { return }
+            let a = bytes[index]
+            let b = count == 2 ? bytes[index + 1] : 0
+            if a & 0x80 != 0 || (count == 2 && b & 0x80 != 0) { index += 1; continue }
+            index += count
+            let channel = status & 0x0F
+            switch kind {
+            case 0x90 where b > 0:
+                guard let song else { break }
+                for (i, layer) in [song.first, song.second].enumerated()
+                    where Int(a) >= layer.lowKey && Int(a) <= layer.highKey {
+                    let note = Int(a) + layer.transpose
+                    if (0...127).contains(note) {
+                        banks[currentBank][i].startNote(UInt8(note), withVelocity: b, onChannel: channel)
+                    }
+                }
+                noteCount += 1
+                DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
+            case 0x80, 0x90:
+                if let song {
+                    for (i, layer) in [song.first, song.second].enumerated() {
+                        let note = Int(a) + layer.transpose
+                        if (0...127).contains(note) {
+                            for bank in banks { bank[i].stopNote(UInt8(note), onChannel: channel) }
+                        }
+                    }
+                }
+                noteCount = max(0, noteCount - 1)
+                DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
+            case 0xB0:
+                if a == 64 {
+                    for bank in banks { for sampler in bank { sampler.sendController(a, withValue: b, onChannel: channel) } }
+                } else if a != 0 && a != 32 && a != 120 && a != 123 {
+                    DispatchQueue.main.async { [weak self] in self?.onControl?(a, b) }
+                }
+            case 0xE0:
+                let bend = UInt16(a) | UInt16(b) << 7
+                for sampler in banks[currentBank] { sampler.sendPitchBend(bend, onChannel: channel) }
+            default: break  // Program changes never alter a live patch accidentally.
+            }
+        }
+    }
+}
+
+final class MIDIInput {
+    private var client = MIDIClientRef()
+    private var port = MIDIPortRef()
+    private var destination = MIDIEndpointRef()
+    private var connected = Set<MIDIEndpointRef>()
+    var sourceCount: Int { connected.count }
+    private let receive: ([UInt8]) -> Void
+    var onCount: ((Int) -> Void)?
+
+    init(receive: @escaping ([UInt8]) -> Void) {
+        self.receive = receive
+        guard MIDIClientCreateWithBlock("G-KEYS" as CFString, &client, { [weak self] _ in
+            self?.refresh()
+        }) == noErr else { return }
+        guard MIDIInputPortCreateWithBlock(client, "Entradas" as CFString, &port, { [weak self] list, _ in
+            self?.accept(list)
+        }) == noErr else { return }
+        _ = MIDIDestinationCreateWithBlock(client, "G-KEYS In" as CFString, &destination, { [weak self] list, _ in
+            self?.accept(list)
+        })
+        refresh()
+    }
+    private func accept(_ list: UnsafePointer<MIDIPacketList>) {
+        let offset = MemoryLayout<MIDIPacketList>.offset(of: \.packet) ?? 8
+        var packet = UnsafeRawPointer(list).advanced(by: offset)
+            .assumingMemoryBound(to: MIDIPacket.self)
+        for _ in 0..<Int(list.pointee.numPackets) {
+            let data = withUnsafeBytes(of: packet.pointee.data) { Array($0.prefix(Int(packet.pointee.length))) }
+            receive(data)
+            packet = UnsafeRawPointer(MIDIPacketNext(packet)).assumingMemoryBound(to: MIDIPacket.self)
+        }
+    }
+    private func refresh() {
+        guard port != 0 else { return }
+        for i in 0..<MIDIGetNumberOfSources() {
+            let source = MIDIGetSource(i)
+            if source != 0 && !connected.contains(source) {
+                if MIDIPortConnectSource(port, source, nil) == noErr { connected.insert(source) }
+            }
+        }
+        let count = connected.count
+        DispatchQueue.main.async { [weak self] in self?.onCount?(count) }
+    }
+    deinit {
+        if destination != 0 { MIDIEndpointDispose(destination) }
+        if port != 0 { MIDIPortDispose(port) }
+        if client != 0 { MIDIClientDispose(client) }
+    }
+}
