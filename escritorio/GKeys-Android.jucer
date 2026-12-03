@@ -28,6 +28,8 @@
       <FILE id="GkF017" name="MainComponent.h" compile="0" resource="0" file="Source/MainComponent.h"/>
       <FILE id="GkF018" name="TinySoundFont.cpp" compile="1" resource="0"
             file="Source/TinySoundFont.cpp"/>
+      <FILE id="GkF019" name="AndroidSupport.cpp" compile="1" resource="0" file="Source/AndroidSupport.cpp"/>
+      <FILE id="GkF020" name="AndroidSupport.h" compile="0" resource="0" file="Source/AndroidSupport.h"/>
     </GROUP>
     <GROUP id="{7D9E0F1B-2C3D-4E5F-9061-728394A5B6C7}" name="Resources">
       <FILE id="GkR001" name="GKeys.sf2" compile="0" resource="1" file="../App/Resources/GKeys.sf2"/>
