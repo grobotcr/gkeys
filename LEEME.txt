@@ -35,3 +35,10 @@ octavas y pestañas Efectos/Notas. Cada canción guarda sus propias notas.
 La apariencia toma como referencia la distribución para tocar en vivo de
 Sunday Keys, con nombre, colores, componentes y sonidos propios de G-KEYS.
 Los sonidos especializados y escenas avanzadas aún no están implementados.
+
+Apariencia 0.11 (rama nueva-apariencia): tema grafito con letra condensada, de la
+misma familia que GSUITE RACK. Barra superior con canción actual, flechas y tono
+grande; los ocho canales caben completos con celdas de color y faders anchos;
+setlist con filas de 56 pt; pad de tonalidad 6x2 con teclas de 44 pt; nuevo ícono.
+También se puede probar sin Mac ni Apple Developer abriendo G-KEYS.swiftpm en la
+app Swift Playgrounds del iPad (ver PROBAR-EN-IPAD.txt).
