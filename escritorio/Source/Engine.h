@@ -32,6 +32,8 @@ public:
     void panic();
     void previewNote (int note);
     void auditionSound (const gk::SoundRef&); // plays a short chord with any sound
+    void setPadSound (const gk::SoundRef&);
+    juce::String padStatus() const { return padState; }
     void saveDeviceState();
 
     int midiInputCount() const;
@@ -56,15 +58,17 @@ private:
     void timerCallback() override;
     void handle (const juce::MidiMessage&);
     void enableMidiInputs();
-    void requestSound (int slot, const gk::SoundRef&); // slot 8 = audition
+    void requestSound (int slot, const gk::SoundRef&); // slot 8 = audition, slot 9 = tonic pad
     void install (int slot, int generation, std::unique_ptr<LayerSource>, const juce::String& error);
 
-    static constexpr int slots = 9;
+    static constexpr int slots = 10;
     juce::SpinLock lock;
     std::array<std::unique_ptr<LayerSource>, slots> sources;
     std::array<gk::SoundRef, slots> requested;
     std::array<int, slots> generation {};
     std::array<juce::String, 8> status;
+    juce::String padState;
+    std::array<int, 128> noteShift {}; // shift used when each key went down
     std::vector<std::unique_ptr<LayerSource>> retired;
     std::unique_ptr<LayerSource> drone;
     juce::ThreadPool loader { 1 };

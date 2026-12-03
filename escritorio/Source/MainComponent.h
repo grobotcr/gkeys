@@ -32,7 +32,9 @@ private:
     void openAudioSettings();
     void openMidiLearn();
     void openEditor();
-    void openLibrary (int strip);
+    void openLibrary (int strip); // 8 = tonic pad
+    void shiftOctave (int delta);
+    void shiftTranspose (int delta);
     void timerCallback() override;
 
     Engine engine;
@@ -44,7 +46,8 @@ private:
     bool showingNotes = false;
 
     FlatButton prev, next, mixTab { "Mezcla" }, notesTab { "Notas" }, panicButton { juce::String::fromUTF8 ("PÁNICO") },
-               menuButton, addButton { "+ Agregar" }, midiStatus, audioStatus;
+               menuButton, addButton { "+ Agregar" }, midiStatus, audioStatus,
+               octaveDown { "-" }, octaveUp { "+" }, transposeDown { "-" }, transposeUp { "+" }, padSoundButton;
     Fader master { false }, padLevel { false }, reverb { false }, brightness { false };
     juce::OwnedArray<FlatButton> padKeys;
     juce::OwnedArray<ChannelStrip> strips;
@@ -54,6 +57,6 @@ private:
     juce::TextEditor notes;
     LibraryComponent libraryView { library };
 
-    juce::Rectangle<int> topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
+    juce::Rectangle<int> octaveBox, transposeBox, topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
                          effectsArea, keyboardPanel, notesPanel, padStatusArea;
 };

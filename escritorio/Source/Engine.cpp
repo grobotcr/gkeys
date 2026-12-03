@@ -73,9 +73,11 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
 {
     if (slot < 8 && requested[(size_t) slot] == ref && (sources[(size_t) slot] != nullptr || status[(size_t) slot] == "loading"))
         return;
+    if (slot == 9 && requested[9] == ref) return;
     requested[(size_t) slot] = ref;
     const int gen = ++generation[(size_t) slot];
     if (slot < 8) status[(size_t) slot] = "loading";
+    if (slot == 9) padState = "loading";
     if (onStatusChanged) onStatusChanged();
 
     const double rate = sampleRate;
@@ -96,6 +98,28 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
 void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, const juce::String& error)
 {
     if (gen != generation[(size_t) slot]) return; // a newer request replaced this one
+    if (slot == 9)
+    {
+        padState = source != nullptr ? juce::String() : error;
+        if (source != nullptr)
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            if (drone != nullptr)
+            {
+                drone->allNotesOff (false);
+                retired.push_back (std::move (drone));
+            }
+            drone = std::move (source);
+            if (droneNote >= 0) // keep the pad sounding on the new sound
+            {
+                drone->noteOn (droneNote, 82.0f / 127.0f);
+                drone->noteOn (droneNote + 7, 40.0f / 127.0f);
+                drone->noteOn (droneNote + 12, 53.0f / 127.0f);
+            }
+        }
+        if (onStatusChanged) onStatusChanged();
+        return;
+    }
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         if (sources[(size_t) slot] != nullptr)
@@ -120,6 +144,8 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
     }
     if (onStatusChanged) onStatusChanged();
 }
+
+void Engine::setPadSound (const gk::SoundRef& ref) { requestSound (9, ref); }
 
 void Engine::auditionSound (const gk::SoundRef& ref)
 {
@@ -202,21 +228,24 @@ void Engine::handle (const juce::MidiMessage& m)
     if (m.isNoteOn())
     {
         const int note = m.getNoteNumber();
+        const int shift = song.octave * 12 + song.transpose;
+        noteShift[(size_t) note] = shift;
         for (int i = 0; i < 8; ++i)
         {
             auto& layer = song.layers[(size_t) i];
             auto& source = sources[(size_t) i];
             if (source == nullptr || layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
-            const int played = note + layer.transpose;
+            const int played = note + shift + layer.transpose;
             if (played >= 0 && played <= 127) source->noteOn (played, m.getFloatVelocity());
         }
     }
     else if (m.isNoteOff())
     {
         const int note = m.getNoteNumber();
+        const int shift = noteShift[(size_t) note]; // the same shift as its note-on, even if it changed since
         for (int i = 0; i < 8; ++i)
         {
-            const int played = note + song.layers[(size_t) i].transpose;
+            const int played = note + shift + song.layers[(size_t) i].transpose;
             if (played < 0 || played > 127) continue;
             if (sources[(size_t) i] != nullptr) sources[(size_t) i]->noteOff (played);
         }

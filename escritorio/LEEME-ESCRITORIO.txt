@@ -39,3 +39,11 @@ USO
   Windows: %APPDATA%\G-KEYS\sesion.json
 
 Sonidos: GKeys.sf2. Motor de sonido: TinySoundFont (licencia MIT).
+
+OCTAVA, TRANSPOSICIÓN Y PAD
+- Arriba están OCTAVA (- / +, de -3 a +3) y TRANSP. (- / +, de -12 a +12 semitonos).
+  Se guardan por canción y se ponen en naranja cuando no están en cero.
+  También se pueden asignar a botones del teclado en Controles MIDI.
+- Pad de tonalidad: toca el nombre del sonido del pad para elegir cualquier
+  sonido de la biblioteca (por ejemplo un pad o atmósfera propia). El pad queda
+  sonando fijo en la nota que elijas mientras tocas el piano.

@@ -4,6 +4,9 @@
 static const char* const categoryNames[] = { "Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas", "Otros" };
 static const char* const formatNames[] = { "Todos", "SF2", "SFZ", "WAV" };
 
+static juce::String targetName (int strip) { return strip == 8 ? juce::String ("PAD DE TONALIDAD") : juce::String (gk::stripNames[strip]); }
+static juce::Colour targetColour (int strip) { return strip == 8 ? GK::accent : GK::strips[strip]; }
+
 static juce::Colour formatColour (const juce::String& f)
 {
     if (f == "SFZ") return GK::accent;
@@ -185,7 +188,7 @@ void LibraryComponent::styleChips()
         stripButtons[i]->ink = on ? juce::Colour (0xff121212) : juce::Colour (0xffbdbdbd);
         stripButtons[i]->repaint();
     }
-    load.setButtonText ("Cargar en " + juce::String (gk::stripNames[strip]));
+    load.setButtonText (strip == 8 ? juce::String ("Cargar en el pad") : "Cargar en " + juce::String (gk::stripNames[strip]));
 }
 
 const LibraryEntry* LibraryComponent::selectedEntry() const
@@ -369,8 +372,8 @@ void LibraryComponent::paint (juce::Graphics& g)
         const juce::String lead = "Elige el sonido para ";
         g.setColour (GK::text);
         g.drawText (lead, t, juce::Justification::centredLeft);
-        g.setColour (GK::strips[strip]);
-        g.drawText (gk::stripNames[strip], t.withTrimmedLeft (GK::font (22.0f, true).getStringWidth (lead)), juce::Justification::centredLeft, true);
+        g.setColour (targetColour (strip));
+        g.drawText (targetName (strip), t.withTrimmedLeft (GK::font (22.0f, true).getStringWidth (lead)), juce::Justification::centredLeft, true);
     }
     // Search box and icon
     {
@@ -497,7 +500,7 @@ void LibraryComponent::paint (juce::Graphics& g)
         g.fillRoundedRectangle (zone.toFloat(), 4.0f);
         const float x0 = (float) zone.getX() + zone.getWidth() * (float) (e->info.lowKey - 21) / 87.0f;
         const float x1 = (float) zone.getX() + zone.getWidth() * (float) (e->info.highKey - 21 + 1) / 87.0f;
-        g.setColour (GK::strips[strip].withAlpha (0.8f));
+        g.setColour (targetColour (strip).withAlpha (0.8f));
         g.fillRect (juce::Rectangle<float> (juce::jmax ((float) zone.getX(), x0), (float) zone.getY(),
                                             juce::jmin ((float) zone.getRight(), x1) - juce::jmax ((float) zone.getX(), x0), (float) zone.getHeight()));
         g.setColour (GK::text);
@@ -509,5 +512,5 @@ void LibraryComponent::paint (juce::Graphics& g)
     g.setColour (GK::muted);
     g.setFont (GK::font (13.0f));
     g.drawFittedText (e->note, d.removeFromTop (60), juce::Justification::topLeft, 4);
-    GK::label (g, "CARGAR EN EL CANAL", stripButtons[0]->getBounds().withY (stripButtons[0]->getY() - 26).withHeight (16).withWidth (200));
+    GK::label (g, strip == 8 ? juce::String ("O CARGAR EN UN CANAL") : juce::String ("CARGAR EN EL CANAL"), stripButtons[0]->getBounds().withY (stripButtons[0]->getY() - 26).withHeight (16).withWidth (200));
 }

@@ -43,6 +43,8 @@ struct Song
     int key = 0;
     std::array<Layer, 8> layers;
     juce::String notes;
+    int octave = 0;     // -3..+3, shifts every layer
+    int transpose = 0;  // -12..+12 semitones
 };
 
 extern const char* const stripNames[8];
@@ -50,7 +52,8 @@ juce::String noteName (int pitchClass);
 juce::String midiName (int note);
 
 // MIDI Learn actions, same set and order as the iPad app.
-extern const char* const actionIds[13];
+constexpr int actionCount = 17;
+extern const char* const actionIds[actionCount];
 juce::String actionLabel (const juce::String& id);
 
 struct Session
@@ -63,6 +66,7 @@ struct Session
     double reverb = 0.12;
     double cutoff = 18000.0;
     juce::StringArray libraryFolders;
+    SoundRef padSound = builtinSound (2);
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);

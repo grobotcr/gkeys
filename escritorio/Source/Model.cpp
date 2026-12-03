@@ -4,9 +4,10 @@ namespace gk
 {
 const char* const stripNames[8] = { "PIANO", "PAD", "PIANO 2", "B. PAD", "SHIMMER", "H. PAD", "ARP", "LEAD" };
 
-const char* const actionIds[13] = { "master", "layerOne", "layerTwo", "layerThree", "layerFour",
-                                    "layerFive", "layerSix", "layerSeven", "layerEight",
-                                    "padVolume", "nextSong", "previousSong", "padToggle" };
+const char* const actionIds[actionCount] = { "master", "layerOne", "layerTwo", "layerThree", "layerFour",
+                                             "layerFive", "layerSix", "layerSeven", "layerEight",
+                                             "padVolume", "nextSong", "previousSong", "padToggle",
+                                             "octaveDown", "octaveUp", "transposeDown", "transposeUp" };
 
 juce::String builtinName (int preset)
 {
@@ -60,6 +61,10 @@ juce::String actionLabel (const juce::String& id)
     if (id == "nextSong")     return juce::String::fromUTF8 ("Canción siguiente");
     if (id == "previousSong") return juce::String::fromUTF8 ("Canción anterior");
     if (id == "padToggle")    return "Activar / detener pad";
+    if (id == "octaveDown")   return "Bajar octava";
+    if (id == "octaveUp")     return "Subir octava";
+    if (id == "transposeDown") return "Transponer -1";
+    if (id == "transposeUp")   return "Transponer +1";
     return id;
 }
 
@@ -157,6 +162,8 @@ Session loadSession()
                                   (int) v.getProperty ("key", 0), {}, {});
             song.id = v.getProperty ("id", song.id).toString();
             song.notes = v.getProperty ("notes", "").toString();
+            song.octave = juce::jlimit (-3, 3, (int) v.getProperty ("octave", 0));
+            song.transpose = juce::jlimit (-12, 12, (int) v.getProperty ("transpose", 0));
             if (auto* layers = v.getProperty ("layers", {}).getArray())
                 for (int i = 0; i < 8 && i < layers->size(); ++i)
                     song.layers[(size_t) i] = layerFromVar (layers->getReference (i), song.layers[(size_t) i]);
@@ -172,6 +179,14 @@ Session loadSession()
     s.padVolume = juce::jlimit (0.0, 0.6, (double) root.getProperty ("padVolume", 0.18));
     s.reverb = juce::jlimit (0.0, 1.0, (double) root.getProperty ("reverb", 0.12));
     s.cutoff = juce::jlimit (500.0, 18000.0, (double) root.getProperty ("cutoff", 18000.0));
+    if (auto pad = root.getProperty ("padSound", {}); pad.isObject())
+    {
+        s.padSound.kind = pad.getProperty ("kind", "builtin").toString();
+        s.padSound.path = pad.getProperty ("path", "").toString();
+        s.padSound.preset = (int) pad.getProperty ("preset", 2);
+        s.padSound.name = pad.getProperty ("name", "").toString();
+        if (s.padSound.kind == "builtin") s.padSound = builtinSound (s.padSound.preset);
+    }
     if (auto* folders = root.getProperty ("libraryFolders", {}).getArray())
         for (auto& f : *folders) s.libraryFolders.addIfNotAlreadyThere (f.toString());
 
@@ -192,6 +207,8 @@ bool saveSession (const Session& s)
         o->setProperty ("title", song.title);
         o->setProperty ("key", song.key);
         o->setProperty ("notes", song.notes);
+        o->setProperty ("octave", song.octave);
+        o->setProperty ("transpose", song.transpose);
         juce::Array<juce::var> layers;
         for (auto& l : song.layers) layers.add (layerToVar (l));
         o->setProperty ("layers", layers);
@@ -209,6 +226,12 @@ bool saveSession (const Session& s)
     juce::Array<juce::var> folders;
     for (auto& f : s.libraryFolders) folders.add (f);
     root->setProperty ("libraryFolders", folders);
+    auto* pad = new juce::DynamicObject();
+    pad->setProperty ("kind", s.padSound.kind);
+    pad->setProperty ("path", s.padSound.path);
+    pad->setProperty ("preset", s.padSound.preset);
+    pad->setProperty ("name", s.padSound.name);
+    root->setProperty ("padSound", juce::var (pad));
     return dataFolder().getChildFile ("sesion.json").replaceWithText (juce::JSON::toString (juce::var (root)));
 }
 } // namespace gk

@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include <tuple>
 #include "Dialogs.h"
 #include "AndroidSupport.h"
 
@@ -43,10 +44,11 @@ MainComponent::MainComponent()
     panicButton.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r)
     {
         g.setColour (GK::panic);
-        g.fillRoundedRectangle (r.getX() + 18.0f, r.getCentreY() - 6.0f, 12.0f, 12.0f, 2.0f);
+        g.fillRoundedRectangle (r.getX() + 14.0f, r.getCentreY() - 6.0f, 12.0f, 12.0f, 2.0f);
     };
     panicButton.justification = juce::Justification::centredLeft;
-    panicButton.textInset = 36;
+    panicButton.textInset = 32;
+    panicButton.fontSize = 13.0f;
     panicButton.onClick = [this] { padKey = -1; engine.panic(); refresh(); };
 
     menuButton.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r)
@@ -57,6 +59,36 @@ MainComponent::MainComponent()
     };
     menuButton.setTitle ("Ajustes");
     menuButton.onClick = [this] { showMenu(); };
+
+    for (auto* b : { &octaveDown, &octaveUp, &transposeDown, &transposeUp })
+    {
+        b->fontSize = 22.0f;
+        b->radius = 5.0f;
+        addAndMakeVisible (b);
+    }
+    octaveDown.onClick = [this] { shiftOctave (-1); };
+    octaveUp.onClick = [this] { shiftOctave (1); };
+    transposeDown.onClick = [this] { shiftTranspose (-1); };
+    transposeUp.onClick = [this] { shiftTranspose (1); };
+    octaveDown.setTitle ("Bajar octava");
+    octaveUp.setTitle ("Subir octava");
+    transposeDown.setTitle ("Transponer un semitono abajo");
+    transposeUp.setTitle ("Transponer un semitono arriba");
+
+    padSoundButton.fontSize = 14.0f;
+    padSoundButton.justification = juce::Justification::centredLeft;
+    padSoundButton.textInset = 12;
+    padSoundButton.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        juce::Path p;
+        p.startNewSubPath (r.getRight() - 18.0f, r.getCentreY() - 5.0f);
+        p.lineTo (r.getRight() - 13.0f, r.getCentreY());
+        p.lineTo (r.getRight() - 18.0f, r.getCentreY() + 5.0f);
+        g.setColour (GK::muted);
+        g.strokePath (p, juce::PathStrokeType (2.0f));
+    };
+    padSoundButton.onClick = [this] { openLibrary (8); };
+    addAndMakeVisible (padSoundButton);
 
     addButton.outline = false;
     addButton.fill = juce::Colours::transparentBlack;
@@ -163,6 +195,8 @@ MainComponent::MainComponent()
     engine.onControl = [this] (int cc, int value) { handleControl (cc, value); };
     engine.onStatusChanged = [this]
     {
+        padSoundButton.setButtonText (engine.padStatus() == "loading" ? juce::String::fromUTF8 ("Cargando…")
+                                                                      : gk::soundName (session.padSound));
         if (auto* song = current())
             for (int i = 0; i < 8; ++i) strips[i]->setLayer (song->layers[(size_t) i], engine.layerStatus (i));
     };
@@ -184,6 +218,15 @@ MainComponent::MainComponent()
     };
     libraryView.onLoad = [this] (int strip, const gk::SoundRef& ref)
     {
+        if (strip == 8)
+        {
+            session.padSound = ref;
+            engine.setPadSound (ref);
+            save();
+            libraryView.setVisible (false);
+            refresh();
+            return;
+        }
         if (auto* song = current())
         {
             auto copy = *song;
@@ -201,6 +244,7 @@ MainComponent::MainComponent()
     engine.setPadLevel (session.padVolume);
     engine.setReverb (session.reverb);
     engine.setCutoff (session.cutoff);
+    engine.setPadSound (session.padSound);
     if (auto* song = current()) engine.loadSong (*song);
 
     setShowingNotes (false);
@@ -245,6 +289,26 @@ void MainComponent::select (int index)
 }
 
 void MainComponent::step (int delta) { select (currentIndex() + delta); }
+
+void MainComponent::shiftOctave (int delta)
+{
+    if (auto* song = current())
+    {
+        auto copy = *song;
+        copy.octave = juce::jlimit (-3, 3, copy.octave + delta);
+        update (copy, false);
+    }
+}
+
+void MainComponent::shiftTranspose (int delta)
+{
+    if (auto* song = current())
+    {
+        auto copy = *song;
+        copy.transpose = juce::jlimit (-12, 12, copy.transpose + delta);
+        update (copy, false);
+    }
+}
 
 void MainComponent::addSong()
 {
@@ -294,6 +358,13 @@ void MainComponent::refresh()
         b->repaint();
     }
     keyboard.setSong (song);
+    {
+        const auto state = engine.padStatus();
+        padSoundButton.setButtonText (state == "loading" ? juce::String::fromUTF8 ("Cargando…")
+                                                          : gk::soundName (session.padSound));
+        padSoundButton.ink = state.isNotEmpty() && state != "loading" ? GK::panic : GK::text;
+        padSoundButton.repaint();
+    }
     if (song != nullptr && notes.getText() != song->notes) notes.setText (song->notes, false);
 
     midiStatus.setButtonText (engine.midiInputCount() > 0 ? "MIDI conectado" : "Sin MIDI");
@@ -375,6 +446,10 @@ void MainComponent::handleControl (int cc, int value)
         if (action == "nextSong") step (1);
         else if (action == "previousSong") step (-1);
         else if (action == "padToggle") togglePad (current() != nullptr ? current()->key : 0);
+        else if (action == "octaveDown") shiftOctave (-1);
+        else if (action == "octaveUp") shiftOctave (1);
+        else if (action == "transposeDown") shiftTranspose (-1);
+        else if (action == "transposeUp") shiftTranspose (1);
     }
     else if (value < 64)
     {
@@ -448,7 +523,8 @@ void MainComponent::openLibrary (int strip)
 {
     auto* song = current();
     libraryView.setBounds (getLocalBounds());
-    libraryView.open (strip, song != nullptr ? song->layers[(size_t) strip].sound : gk::SoundRef());
+    if (strip == 8) libraryView.open (8, session.padSound);
+    else libraryView.open (strip, song != nullptr ? song->layers[(size_t) strip].sound : gk::SoundRef());
 }
 
 // MARK: - Layout and painting
@@ -461,22 +537,31 @@ void MainComponent::resized()
     {
         auto t = topBar.reduced (12, 0);
         prev.setBounds (t.removeFromLeft (44).withSizeKeepingCentre (44, 44));
-        t.removeFromLeft (10);
-        titleArea = t.removeFromLeft (250);
-        t.removeFromLeft (10);
+        t.removeFromLeft (8);
+        titleArea = t.removeFromLeft (170);
+        t.removeFromLeft (8);
         next.setBounds (t.removeFromLeft (44).withSizeKeepingCentre (44, 44));
-        t.removeFromLeft (14);
-        keyBox = t.removeFromLeft (96).withSizeKeepingCentre (96, 48);
+        t.removeFromLeft (10);
+        keyBox = t.removeFromLeft (64).withSizeKeepingCentre (64, 52);
+        t.removeFromLeft (8);
+        octaveBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
+        t.removeFromLeft (6);
+        transposeBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
+        for (auto [box, down, up] : { std::tuple (octaveBox, &octaveDown, &octaveUp), std::tuple (transposeBox, &transposeDown, &transposeUp) })
+        {
+            down->setBounds (box.reduced (4).removeFromLeft (38));
+            up->setBounds (box.reduced (4).removeFromRight (38));
+        }
 
         menuButton.setBounds (t.removeFromRight (44).withSizeKeepingCentre (44, 44));
-        t.removeFromRight (10);
-        masterBox = t.removeFromRight (220).withSizeKeepingCentre (220, 48);
-        master.setBounds (masterBox.withTrimmedLeft (74).withTrimmedRight (40).withSizeKeepingCentre (masterBox.getWidth() - 114, 44));
-        t.removeFromRight (10);
-        panicButton.setBounds (t.removeFromRight (132).withSizeKeepingCentre (132, 44));
+        t.removeFromRight (8);
+        masterBox = t.removeFromRight (170).withSizeKeepingCentre (170, 48);
+        master.setBounds (masterBox.withTrimmedLeft (70).withTrimmedRight (36).withSizeKeepingCentre (masterBox.getWidth() - 106, 44));
+        t.removeFromRight (8);
+        panicButton.setBounds (t.removeFromRight (112).withSizeKeepingCentre (112, 44));
 
-        auto seg = t.withSizeKeepingCentre (200, 38);
-        mixTab.setBounds (seg.removeFromLeft (100));
+        auto seg = t.withSizeKeepingCentre (juce::jmin (140, t.getWidth() - 12), 38);
+        mixTab.setBounds (seg.removeFromLeft (seg.getWidth() / 2));
         notesTab.setBounds (seg);
     }
 
@@ -490,7 +575,7 @@ void MainComponent::resized()
     audioStatus.setBounds (statusRow);
     left.removeFromBottom (8);
 
-    padPanel = left.removeFromBottom (12 + 18 + 10 + 93 + 10 + 44 + 12);
+    padPanel = left.removeFromBottom (12 + 18 + 8 + 40 + 10 + 93 + 10 + 44 + 12);
     left.removeFromBottom (8);
     setlistPanel = left;
     addButton.setBounds (setlistPanel.getRight() - 96, setlistPanel.getY() + 2, 92, 40);
@@ -499,6 +584,8 @@ void MainComponent::resized()
     {
         auto p = padPanel.reduced (12);
         padStatusArea = p.removeFromTop (18);
+        p.removeFromTop (8);
+        padSoundButton.setBounds (p.removeFromTop (40));
         p.removeFromTop (10);
         auto grid = p.removeFromTop (93);
         const int w = (grid.getWidth() - 5 * 5) / 6;
@@ -553,11 +640,23 @@ void MainComponent::paint (juce::Graphics& g)
     }
     g.setColour (GK::ground);
     g.fillRoundedRectangle (keyBox.toFloat(), 6.0f);
-    GK::label (g, "TONO", keyBox.withTrimmedLeft (14).withWidth (40));
+    GK::label (g, "TONO", keyBox.withHeight (20).withTrimmedTop (5), juce::Justification::centred);
     g.setColour (GK::accent);
-    g.setFont (GK::font (30.0f, true));
-    g.drawText (gk::noteName (song != nullptr ? song->key : 0), keyBox.withTrimmedLeft (52).withTrimmedRight (8),
-                juce::Justification::centred);
+    g.setFont (GK::font (26.0f, true));
+    g.drawText (gk::noteName (song != nullptr ? song->key : 0), keyBox.withTrimmedTop (16), juce::Justification::centred);
+
+    auto shiftBox = [&g] (juce::Rectangle<int> box, const juce::String& label, int value)
+    {
+        g.setColour (GK::ground);
+        g.fillRoundedRectangle (box.toFloat(), 6.0f);
+        auto middle = box.reduced (42, 0);
+        GK::label (g, label, middle.withHeight (20).withTrimmedTop (5).expanded (4, 0), juce::Justification::centred);
+        g.setColour (value == 0 ? GK::text : GK::warn);
+        g.setFont (GK::mono (20.0f, true));
+        g.drawText (value > 0 ? "+" + juce::String (value) : juce::String (value), middle.withTrimmedTop (18), juce::Justification::centred);
+    };
+    shiftBox (octaveBox, "OCTAVA", song != nullptr ? song->octave : 0);
+    shiftBox (transposeBox, "TRANSP.", song != nullptr ? song->transpose : 0);
 
     auto seg = mixTab.getBounds().getUnion (notesTab.getBounds()).expanded (3);
     g.setColour (GK::ground);
@@ -565,10 +664,10 @@ void MainComponent::paint (juce::Graphics& g)
 
     g.setColour (GK::ground);
     g.fillRoundedRectangle (masterBox.toFloat(), 6.0f);
-    GK::label (g, "MASTER", masterBox.withTrimmedLeft (12).withWidth (60));
+    GK::label (g, "MASTER", masterBox.withTrimmedLeft (10).withWidth (60));
     g.setColour (GK::text);
     g.setFont (GK::mono (14.0f));
-    g.drawText (juce::String (juce::roundToInt (session.master * 100.0)), masterBox.withTrimmedRight (12).removeFromRight (30),
+    g.drawText (juce::String (juce::roundToInt (session.master * 100.0)), masterBox.withTrimmedRight (8).removeFromRight (30),
                 juce::Justification::centredRight);
 
     // Setlist

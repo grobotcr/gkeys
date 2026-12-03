@@ -152,7 +152,7 @@ void SongEditor::resized()
 
 MidiLearnPanel::MidiLearnPanel (Host h) : host (std::move (h))
 {
-    for (int i = 0; i < 13; ++i)
+    for (int i = 0; i < gk::actionCount; ++i)
     {
         const juce::String id = gk::actionIds[i];
         auto* a = assign.add (new FlatButton ("Asignar"));
@@ -166,7 +166,7 @@ MidiLearnPanel::MidiLearnPanel (Host h) : host (std::move (h))
         x->onClick = [this, id] { host.clear (id); refresh(); };
         addAndMakeVisible (x);
     }
-    setSize (560, 120 + 13 * 46);
+    setSize (560, 120 + gk::actionCount * 46);
     refresh();
     startTimerHz (5);
 }
@@ -174,7 +174,7 @@ MidiLearnPanel::MidiLearnPanel (Host h) : host (std::move (h))
 void MidiLearnPanel::refresh()
 {
     const auto learning = host.learning();
-    for (int i = 0; i < 13; ++i)
+    for (int i = 0; i < gk::actionCount; ++i)
     {
         const juce::String id = gk::actionIds[i];
         const bool waiting = learning == id;
@@ -204,7 +204,7 @@ void MidiLearnPanel::paint (juce::Graphics& g)
                                               "El pedal de sustain (CC 64) funciona sin asignar."),
                       r.removeFromTop (44), juce::Justification::topLeft, 2);
     r.removeFromTop (14);
-    for (int i = 0; i < 13; ++i)
+    for (int i = 0; i < gk::actionCount; ++i)
     {
         auto row = r.removeFromTop (46);
         g.setColour (GK::well);
@@ -223,7 +223,7 @@ void MidiLearnPanel::resized()
 {
     auto r = getLocalBounds().reduced (20);
     r.removeFromTop (22 + 44 + 14);
-    for (int i = 0; i < 13; ++i)
+    for (int i = 0; i < gk::actionCount; ++i)
     {
         auto row = r.removeFromTop (46).reduced (0, 5);
         row.removeFromLeft (310);
