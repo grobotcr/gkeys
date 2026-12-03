@@ -509,16 +509,9 @@ struct SongEditor: View {
         if let song = model.current {
             let layer = song.layers[index]
             Section(Song.stripNames[index]) {
-                Picker("Sonido", selection: Binding(get: {
-                    model.current?.layers[index].instrument ?? .piano
-                }, set: { instrument in
-                    guard var s = model.current else { return }
-                    var changed = s.layers[index]; changed.instrument = instrument
-                    s.setLayer(changed, at: index)
-                    model.update(s, reload: true)
-                })) {
-                    ForEach(Instrument.allCases) { Text($0.label).tag($0) }
-                }
+                LabeledContent("Sonido", value: layer.soundName)
+                Text("Para cambiarlo, toca el nombre del sonido del canal en la pantalla de escenario.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Stepper("Nota inicial: \(layer.lowKey)", value: Binding(get: {
                     model.current?.layers[index].lowKey ?? 0
                 }, set: { value in

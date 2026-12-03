@@ -4,3 +4,5 @@ escritorio/dist/
 escritorio/JUCE
 escritorio/Builds/
 escritorio/JuceLibraryCode/
+*.sf2
+!App/Resources/GKeys.sf2

@@ -28,6 +28,9 @@ struct Layer: Codable, Equatable {
     // Optional so that sessions saved by the first iPad release remain readable.
     var muted: Bool? = nil
     var isMuted: Bool { muted == true }
+    /// A preset from one of the user's SF2 files; nil means the built-in instrument.
+    var sound: SoundRef? = nil
+    var soundName: String { sound?.name ?? instrument.label }
 }
 
 struct Song: Identifiable, Codable, Equatable {
@@ -38,6 +41,13 @@ struct Song: Identifiable, Codable, Equatable {
     var second: Layer
     var extraLayers: [Layer]? = nil
     var notes: String? = nil
+    var octave: Int? = nil
+    var transpose: Int? = nil
+    var octaveShift: Int { octave ?? 0 }
+    var transposeShift: Int { transpose ?? 0 }
+    /// Semitones added to every played note.
+    var noteShift: Int { octaveShift * 12 + transposeShift }
+    static let stripCategories = ["Pianos", "Pads", "Pianos", "Pads", "Pads", "Pads", "Synth", "Synth"]
     static let stripNames = ["PIANO", "PAD", "PIANO 2", "B. PAD", "SHIMMER", "H. PAD", "ARP", "LEAD"]
     static let extraDefaults: [Layer] = [
         Layer(instrument: .piano, volume: 0), Layer(instrument: .pad, volume: 0),
@@ -76,6 +86,7 @@ struct Song: Identifiable, Codable, Equatable {
 enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
     case master, layerOne, layerTwo, layerThree, layerFour, layerFive, layerSix, layerSeven, layerEight
     case padVolume, nextSong, previousSong, padToggle
+    case octaveDown, octaveUp, transposeDown, transposeUp
     var id: String { rawValue }
     var layerIndex: Int? {
         switch self {
@@ -99,6 +110,10 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
         case .nextSong: "Canción siguiente"
         case .previousSong: "Canción anterior"
         case .padToggle: "Activar / detener pad"
+        case .octaveDown: "Bajar octava"
+        case .octaveUp: "Subir octava"
+        case .transposeDown: "Transponer -1"
+        case .transposeUp: "Transponer +1"
         }
     }
 }
@@ -112,6 +127,7 @@ struct Session: Codable {
     var bufferMilliseconds: Int = 5
     var reverbAmount: Double? = nil
     var cutoffHz: Double? = nil
+    var padSound: SoundRef? = nil
 }
 
 enum NoteName {

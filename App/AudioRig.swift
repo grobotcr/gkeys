@@ -41,6 +41,7 @@ final class AudioRig {
     private var currentBank = 0
     private var song: Song?
     private var droneKey: Int?
+    private var noteShift = [Int](repeating: 0, count: 128)
     private var fading = false
     private var pendingSong: Song?
     private var masterVolume = 0.8
@@ -179,8 +180,13 @@ final class AudioRig {
         let layers = newSong.layers
         do {
             for index in 0..<8 {
-                try banks[next][index].loadSoundBankInstrument(
-                    at: soundbank, program: UInt8(layers[index].instrument.rawValue), bankMSB: 0x79, bankLSB: 0)
+                if let ref = layers[index].sound, let url = SoundLibrary.url(for: ref) {
+                    try banks[next][index].loadSoundBankInstrument(
+                        at: url, program: UInt8(clamping: ref.program), bankMSB: 0x79, bankLSB: UInt8(clamping: ref.bank))
+                } else {
+                    try banks[next][index].loadSoundBankInstrument(
+                        at: soundbank, program: UInt8(layers[index].instrument.rawValue), bankMSB: 0x79, bankLSB: 0)
+                }
                 banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
@@ -248,6 +254,28 @@ final class AudioRig {
             self?.song = updated
         }
     }
+    /// Loads the tonic pad's sound; a pad that is sounding keeps playing on the new sound.
+    func setPadSound(_ ref: SoundRef?) {
+        queue.async { [weak self] in
+            guard let self, let soundbank = self.soundbank else { return }
+            do {
+                if let ref, let url = SoundLibrary.url(for: ref) {
+                    try self.drone.loadSoundBankInstrument(at: url, program: UInt8(clamping: ref.program),
+                                                           bankMSB: 0x79, bankLSB: UInt8(clamping: ref.bank))
+                } else {
+                    try self.drone.loadSoundBankInstrument(at: soundbank, program: 2, bankMSB: 0x79, bankLSB: 0)
+                }
+                if let key = self.droneKey {
+                    for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
+                        self.drone.startNote(UInt8(key + offset), withVelocity: velocity, onChannel: 0)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar el sonido del pad: \(error.localizedDescription)") }
+            }
+        }
+    }
+
     func setDrone(_ key: Int?) {
         queue.async { [weak self] in
             if let prior = self?.droneKey {
@@ -305,9 +333,10 @@ final class AudioRig {
             switch kind {
             case 0x90 where b > 0:
                 guard let song else { break }
+                noteShift[Int(a)] = song.noteShift
                 for (i, layer) in song.layers.enumerated()
                     where !layer.isMuted && layer.volume > 0 && Int(a) >= layer.lowKey && Int(a) <= layer.highKey {
-                    let note = Int(a) + layer.transpose
+                    let note = Int(a) + song.noteShift + layer.transpose
                     if (0...127).contains(note) {
                         banks[currentBank][i].startNote(UInt8(note), withVelocity: b, onChannel: channel)
                     }
@@ -317,7 +346,7 @@ final class AudioRig {
             case 0x80, 0x90:
                 if let song {
                     for (i, layer) in song.layers.enumerated() {
-                        let note = Int(a) + layer.transpose
+                        let note = Int(a) + noteShift[Int(a)] + layer.transpose
                         if (0...127).contains(note) {
                             for bank in banks { bank[i].stopNote(UInt8(note), onChannel: channel) }
                         }

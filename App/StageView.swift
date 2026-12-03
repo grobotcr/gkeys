@@ -18,6 +18,7 @@ enum GK {
     static let onAccent = Color(red: 0.055, green: 0.102, blue: 0.110) // #0E1A1C
     static let panic = Color(red: 0.898, green: 0.282, blue: 0.302)    // #E5484D
     static let ok = Color(red: 0.294, green: 0.847, blue: 0.396)       // #4BD865
+    static let warn = Color(red: 0.910, green: 0.635, blue: 0.227)     // #E8A23A
     static let strips: [Color] = [
         Color(red: 0.910, green: 0.635, blue: 0.227), // #E8A23A
         Color(red: 0.247, green: 0.780, blue: 0.710), // #3FC7B5
@@ -47,6 +48,7 @@ struct StageView: View {
     @State private var showingAudio = false
     @State private var showingEditor = false
     @State private var showingNotes = false
+    @State private var pickerTarget: SoundTarget? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,6 +67,7 @@ struct StageView: View {
         .sheet(isPresented: $showingMIDI) { MIDISheet().environmentObject(model) }
         .sheet(isPresented: $showingAudio) { AudioSheet().environmentObject(model) }
         .sheet(isPresented: $showingEditor) { SongEditor().environmentObject(model) }
+        .sheet(item: $pickerTarget) { target in SoundPickerView(target: target).environmentObject(model) }
         .alert("Revisa el audio", isPresented: Binding(get: { model.error != nil },
                                                      set: { if !$0 { model.error = nil } })) {
             Button("Aceptar") { model.error = nil }
@@ -74,7 +77,7 @@ struct StageView: View {
     // MARK: Top bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             ToolButton(label: "Canción anterior") { model.step(-1) } content: {
                 Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold))
             }
@@ -82,21 +85,21 @@ struct StageView: View {
                 Text("CANCIÓN \((model.currentIndex ?? 0) + 1) / \(model.session.songs.count)")
                     .font(GK.mono(11)).foregroundStyle(GK.muted)
                 Text(model.current?.title ?? "Agrega una canción")
-                    .font(GK.font(24, .bold)).lineLimit(1)
+                    .font(GK.font(22, .bold)).lineLimit(1)
             }
-            .frame(width: 250, alignment: .leading)
+            .frame(width: 150, alignment: .leading)
             ToolButton(label: "Canción siguiente") { model.step(1) } content: {
                 Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold))
             }
-            HStack(spacing: 10) {
+            VStack(spacing: 0) {
                 GK.label("TONO")
                 Text(NoteName.label(model.current?.key ?? 0))
-                    .font(GK.font(30, .bold)).foregroundStyle(GK.accent)
-                    .frame(minWidth: 32)
+                    .font(GK.font(26, .bold)).foregroundStyle(GK.accent)
             }
-            .padding(.horizontal, 14).frame(height: 48)
+            .frame(width: 64, height: 52)
             .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
-            .padding(.leading, 4)
+            shiftControl("OCTAVA", value: model.current?.octaveShift ?? 0, down: { model.shiftOctave(-1) }, up: { model.shiftOctave(1) })
+            shiftControl("TRANSP.", value: model.current?.transposeShift ?? 0, down: { model.shiftTranspose(-1) }, up: { model.shiftTranspose(1) })
 
             Spacer(minLength: 4)
             HStack(spacing: 0) {
@@ -109,18 +112,18 @@ struct StageView: View {
             ToolButton(label: "Pánico: cortar todo el sonido") { model.panic() } content: {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 2).fill(GK.panic).frame(width: 12, height: 12)
-                    Text("PÁNICO").font(GK.font(14, .bold)).tracking(0.4)
+                    Text("PÁNICO").font(GK.font(13, .bold)).tracking(0.4)
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 GK.label("MASTER")
                 HFader(value: Binding(get: { model.session.master }, set: { model.setMaster($0) }),
                        range: 0...1, fill: GK.text)
-                    .frame(width: 120)
+                    .frame(width: 60)
                 Text("\(Int(model.session.master * 100))").font(GK.mono(14))
-                    .frame(width: 28, alignment: .trailing)
+                    .frame(width: 26, alignment: .trailing)
             }
-            .padding(.horizontal, 12).frame(height: 48)
+            .padding(.horizontal, 10).frame(height: 48)
             .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
             ToolButton(label: "Ajustes de audio") { showingAudio = true } content: {
                 Image(systemName: "line.3.horizontal").font(.system(size: 17, weight: .semibold))
@@ -131,11 +134,34 @@ struct StageView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(GK.line).frame(height: 1) }
     }
 
+    private func shiftControl(_ title: String, value: Int, down: @escaping () -> Void, up: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button(action: down) {
+                Image(systemName: "minus").font(.system(size: 18, weight: .bold))
+                    .frame(width: 40, height: 44)
+                    .background(GK.raised, in: RoundedRectangle(cornerRadius: 5))
+            }.buttonStyle(.plain).accessibilityLabel("\(title) menos")
+            VStack(spacing: 0) {
+                GK.label(title)
+                Text(value > 0 ? "+\(value)" : "\(value)").font(GK.mono(20, .bold))
+                    .foregroundStyle(value == 0 ? GK.text : GK.warn)
+            }
+            .frame(maxWidth: .infinity)
+            Button(action: up) {
+                Image(systemName: "plus").font(.system(size: 18, weight: .bold))
+                    .frame(width: 40, height: 44)
+                    .background(GK.raised, in: RoundedRectangle(cornerRadius: 5))
+            }.buttonStyle(.plain).accessibilityLabel("\(title) más")
+        }
+        .padding(4).frame(width: 150, height: 52)
+        .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
+    }
+
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(GK.font(14, .bold))
                 .foregroundStyle(selected ? GK.onAccent : Color(white: 0.74))
-                .padding(.horizontal, 18).frame(height: 38)
+                .padding(.horizontal, 12).frame(height: 38)
                 .background(selected ? GK.accent : .clear, in: RoundedRectangle(cornerRadius: 4))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -217,6 +243,16 @@ struct StageView: View {
                 Text(model.padKey.map { "SONANDO · \(NoteName.label($0))" } ?? "DETENIDO")
                     .font(GK.mono(11)).foregroundStyle(model.padKey == nil ? Color(white: 0.54) : GK.accent)
             }
+            Button { pickerTarget = SoundTarget(id: 8) } label: {
+                HStack {
+                    Text(model.session.padSound?.name ?? "Pad atmosférico").font(GK.font(14, .bold)).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(GK.muted)
+                }
+                .padding(.horizontal, 12).frame(height: 40)
+                .background(GK.raised, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 6), spacing: 5) {
                 ForEach(0..<12, id: \.self) { key in
                     let active = model.padKey == key
@@ -288,17 +324,9 @@ struct StageView: View {
                     .frame(height: 30).background(color)
             }.buttonStyle(.plain)
 
-            Menu {
-                ForEach(Instrument.allCases) { sound in
-                    Button(sound.label) {
-                        guard var song = model.current else { return }
-                        var changed = song.layers[index]; changed.instrument = sound
-                        song.setLayer(changed, at: index); model.update(song, reload: true)
-                    }
-                }
-            } label: {
+            Button { pickerTarget = SoundTarget(id: index) } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(layer.instrument.label).font(GK.font(14, .medium)).lineLimit(1)
+                    Text(layer.soundName).font(GK.font(14, .medium)).lineLimit(1)
                         .minimumScaleFactor(0.8).foregroundStyle(GK.text)
                     Text("\(GK.midiName(layer.lowKey)) – \(GK.midiName(layer.highKey))")
                         .font(GK.mono(11)).foregroundStyle(GK.muted).lineLimit(1).minimumScaleFactor(0.8)
@@ -307,6 +335,7 @@ struct StageView: View {
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.1)).frame(height: 1) }
 
             VFader(value: Binding(get: { layer.volume }, set: { newValue in

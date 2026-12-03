@@ -21,6 +21,7 @@ final class PerformanceModel: ObservableObject {
     @Published var learning: MIDIAction? = nil
     @Published var error: String? = nil
     @Published var audioRoute: AudioRouteInfo? = nil
+    @Published var library: [SoundEntry] = []
     private let rig = AudioRig()
     private var midi: MIDIInput?
     private var buttonHeld = Set<Int>()
@@ -33,6 +34,8 @@ final class PerformanceModel: ObservableObject {
             session = Session()
         }
         if !session.songs.contains(where: { $0.id == session.selected }) { session.selected = session.songs.first?.id }
+        library = SoundLibrary.scan()
+        applyDefaultSounds()
         rig.onControl = { [weak self] cc, value in self?.handleCC(cc, value: value) }
         rig.onNotes = { [weak self] count in self?.activeNotes = count }
         rig.onError = { [weak self] message in self?.error = message }
@@ -42,6 +45,7 @@ final class PerformanceModel: ObservableObject {
         midi?.onCount = { [weak self] count in self?.midiSources = count }
         midiSources = midi?.sourceCount ?? 0
         if let current { rig.select(current) }
+        rig.setPadSound(session.padSound)
         rig.setMaster(session.master)
         rig.setPadLevel(session.padVolume)
         rig.setReverb(session.reverbAmount ?? 0.12)
@@ -96,7 +100,7 @@ final class PerformanceModel: ObservableObject {
         let old = session.songs[index]
         session.songs[index] = song
         if session.selected == song.id {
-            if reload && zip(old.layers, song.layers).contains(where: { $0.0.instrument != $0.1.instrument }) {
+            if reload && zip(old.layers, song.layers).contains(where: { $0.0.instrument != $0.1.instrument || $0.0.sound != $0.1.sound }) {
                 rig.select(song)
             } else {
                 rig.updatePlayingSong(song)
@@ -140,6 +144,78 @@ final class PerformanceModel: ObservableObject {
         rig.setBuffer(milliseconds: milliseconds)
         save()
     }
+    // MARK: Sounds
+
+    /// Replaces the built-in test sounds with the user's own SF2 sounds, by category.
+    private func applyDefaultSounds() {
+        guard !library.isEmpty else { return }
+        func pick(_ category: String, _ n: Int) -> SoundRef? {
+            let matches = library.filter { $0.category == category }
+            let pool = matches.isEmpty ? library : matches
+            return pool[n % pool.count].ref
+        }
+        var changed = false
+        for s in session.songs.indices {
+            var song = session.songs[s]
+            var used: [String: Int] = [:]
+            for i in 0..<8 {
+                var layer = song.layers[i]
+                let category = Song.stripCategories[i]
+                if layer.sound == nil {
+                    let n = used[category, default: 0]
+                    layer.sound = pick(category, n)
+                    used[category] = n + 1
+                    song.setLayer(layer, at: i)
+                    changed = true
+                }
+            }
+            session.songs[s] = song
+        }
+        if session.padSound == nil {
+            session.padSound = library.first { $0.category == "Pads" && $0.ref.name.lowercased().contains("worship") }?.ref
+                ?? pick("Pads", 0)
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    func rescanLibrary() { library = SoundLibrary.scan() }
+
+    func importSounds(_ urls: [URL]) -> Int {
+        let count = SoundLibrary.importFiles(urls)
+        rescanLibrary()
+        return count
+    }
+
+    /// index 0-7: a channel; 8: the tonic pad.
+    func setSound(_ ref: SoundRef, at index: Int) {
+        if index == 8 {
+            session.padSound = ref
+            rig.setPadSound(ref)
+            save()
+            return
+        }
+        guard var song = current else { return }
+        var layer = song.layers[index]
+        layer.sound = ref
+        if layer.volume <= 0.001 { layer.volume = 0.7 }
+        layer.muted = false
+        song.setLayer(layer, at: index)
+        update(song, reload: true)
+    }
+
+    func shiftOctave(_ delta: Int) {
+        guard var song = current else { return }
+        song.octave = min(3, max(-3, song.octaveShift + delta))
+        update(song)
+    }
+
+    func shiftTranspose(_ delta: Int) {
+        guard var song = current else { return }
+        song.transpose = min(12, max(-12, song.transposeShift + delta))
+        update(song)
+    }
+
     func beginLearning(_ action: MIDIAction) { learning = action }
     func clearAssignment(_ action: MIDIAction) { session.assignments[action] = nil; save() }
 
@@ -163,13 +239,17 @@ final class PerformanceModel: ObservableObject {
             layer.volume = amount
             song.setLayer(layer, at: index)
             update(song)
-        case .nextSong, .previousSong, .padToggle:
+        case .nextSong, .previousSong, .padToggle, .octaveDown, .octaveUp, .transposeDown, .transposeUp:
             if value >= 64 && !buttonHeld.contains(Int(cc)) {
                 buttonHeld.insert(Int(cc))
                 switch action {
                 case .nextSong: step(1)
                 case .previousSong: step(-1)
                 case .padToggle: togglePad(current?.key ?? 0)
+                case .octaveDown: shiftOctave(-1)
+                case .octaveUp: shiftOctave(1)
+                case .transposeDown: shiftTranspose(-1)
+                case .transposeUp: shiftTranspose(1)
                 default: break
                 }
             } else if value < 64 { buttonHeld.remove(Int(cc)) }
