@@ -1,0 +1,68 @@
+// Loads each kind of sound and checks that playing a note produces audio.
+// Usage: gkeys_render_test <folder with test sounds>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_events/juce_events.h>
+#include "Sources.h"
+#include "Library.h"
+#include <algorithm>
+#include <iostream>
+
+static float renderPeak (LayerSource& source, int note)
+{
+    source.prepare (48000.0, 512);
+    source.noteOn (note, 0.8f);
+    std::vector<float> l (512), r (512);
+    float peak = 0.0f;
+    for (int block = 0; block < 40; ++block)
+    {
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        if (block == 20) source.noteOff (note);
+        source.renderAdd (l.data(), r.data(), 512, 1.0f);
+        for (int i = 0; i < 512; ++i) peak = std::max ({ peak, std::abs (l[(size_t) i]), std::abs (r[(size_t) i]) });
+    }
+    return peak;
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    if (argc < 2) { std::cerr << "falta la carpeta\n"; return 2; }
+    juce::File root (argv[1]);
+    int failures = 0;
+    auto check = [&] (const gk::SoundRef& ref, int note)
+    {
+        juce::String error;
+        auto source = sources::create (ref, error);
+        const float peak = source != nullptr ? renderPeak (*source, note) : 0.0f;
+        const bool ok = source != nullptr && peak > 0.01f;
+        std::cout << (ok ? "OK    " : "FALLA ") << ref.kind << " " << ref.name << " pico=" << peak
+                  << (error.isNotEmpty() ? " error=" + error : juce::String()) << "\n";
+        if (! ok) ++failures;
+    };
+
+    for (int i = 0; i < gk::builtinCount; ++i) check (gk::builtinSound (i), 60);
+
+    Library library;
+    library.setFolders ({ root.getFullPathName() });
+    while (library.isScanning()) juce::Thread::sleep (50);
+    auto entries = library.entries();
+    std::cout << "biblioteca: " << entries.size() << " sonidos\n";
+    for (auto& e : entries)
+    {
+        std::cout << "  " << e.ref.kind << " | " << e.ref.name << " | " << e.category << " | " << e.source
+                  << " | zonas=" << e.info.zones << " capas=" << e.info.velocityLayers << "\n";
+        if (e.ref.kind != "builtin") check (e.ref, 60);
+    }
+    const bool foundAll = std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "sfz"; })
+                       && std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "wav"; })
+                       && std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "sf2"; });
+    if (! foundAll) { std::cout << "FALLA no se encontraron los tres formatos\n"; ++failures; }
+
+    std::cout << "nota c#4=" << sources::parseNoteName ("c#4") << " Db3=" << sources::parseNoteName ("Db3")
+              << " A0=" << sources::parseNoteName ("A0") << " bb2=" << sources::parseNoteName ("bb2") << "\n";
+    if (sources::parseNoteName ("c#4") != 61 || sources::parseNoteName ("Db3") != 49 || sources::parseNoteName ("A0") != 21
+        || sources::parseNoteName ("bb2") != 46) ++failures;
+    std::cout << (failures == 0 ? "TODO BIEN\n" : "HAY FALLAS\n");
+    return failures == 0 ? 0 : 1;
+}

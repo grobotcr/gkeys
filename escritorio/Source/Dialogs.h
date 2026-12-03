@@ -7,10 +7,11 @@
 void openDialog (const juce::String& title, juce::Component* content, juce::Component* parent);
 
 /// Edits the current song: name, key and each layer's sound, zone and transposition.
-class SongEditor : public juce::Component
+class SongEditor : public juce::Component, private juce::Timer
 {
 public:
-    SongEditor (const gk::Song&, std::function<void (const gk::Song&, bool reload)> onChange);
+    SongEditor (const gk::Song&, std::function<void (const gk::Song&, bool reload)> onChange,
+                std::function<void (int layer)> onChooseSound, std::function<gk::SoundRef (int layer)> currentSound);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -18,10 +19,13 @@ private:
     struct LayerRow
     {
         juce::Label name;
-        juce::ComboBox sound;
+        FlatButton sound;
         juce::Slider low, high, transpose;
     };
     void push (bool reload);
+    void timerCallback() override;
+    std::function<void (int)> chooseSound;
+    std::function<gk::SoundRef (int)> soundFor;
     gk::Song song;
     std::function<void (const gk::Song&, bool)> changed;
     juce::Label titleLabel { {}, "Nombre" }, keyLabel { {}, "Tonalidad" };

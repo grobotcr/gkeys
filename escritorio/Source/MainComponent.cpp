@@ -39,7 +39,7 @@ MainComponent::MainComponent()
         g.fillRoundedRectangle (r.getX() + 18.0f, r.getCentreY() - 6.0f, 12.0f, 12.0f, 2.0f);
     };
     panicButton.justification = juce::Justification::centredLeft;
-    panicButton.textInset = 38;
+    panicButton.textInset = 36;
     panicButton.onClick = [this] { padKey = -1; engine.panic(); refresh(); };
 
     menuButton.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r)
@@ -96,10 +96,7 @@ MainComponent::MainComponent()
     {
         auto* s = strips.add (new ChannelStrip (i));
         s->onEdit = [this] { openEditor(); };
-        s->onInstrument = [this, i] (int instrument)
-        {
-            if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].instrument = instrument; update (copy, true); }
-        };
+        s->onChooseSound = [this, i] { openLibrary (i); };
         s->onVolume = [this, i] (double v)
         {
             if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].volume = v; update (copy, false); }
@@ -157,6 +154,37 @@ MainComponent::MainComponent()
     addChildComponent (notes);
 
     engine.onControl = [this] (int cc, int value) { handleControl (cc, value); };
+    engine.onStatusChanged = [this]
+    {
+        if (auto* song = current())
+            for (int i = 0; i < 8; ++i) strips[i]->setLayer (song->layers[(size_t) i], engine.layerStatus (i));
+    };
+
+    library.onChanged = [this] { libraryView.refreshEntries(); };
+    libraryView.setFolders (session.libraryFolders);
+    libraryView.onClose = [this] { libraryView.setVisible (false); };
+    libraryView.onAudition = [this] (const gk::SoundRef& ref) { engine.auditionSound (ref); };
+    libraryView.onFoldersChanged = [this] (const juce::StringArray& folders)
+    {
+        session.libraryFolders = folders;
+        save();
+        library.setFolders (folders);
+    };
+    libraryView.onLoad = [this] (int strip, const gk::SoundRef& ref)
+    {
+        if (auto* song = current())
+        {
+            auto copy = *song;
+            auto& layer = copy.layers[(size_t) strip];
+            layer.sound = ref;
+            if (layer.volume <= 0.001) layer.volume = 0.7;
+            layer.muted = false;
+            update (copy, true);
+        }
+        libraryView.setVisible (false);
+    };
+    addChildComponent (libraryView);
+    library.setFolders (session.libraryFolders);
     engine.setMaster (session.master);
     engine.setPadLevel (session.padVolume);
     engine.setReverb (session.reverb);
@@ -243,7 +271,7 @@ void MainComponent::refresh()
     for (int i = 0; i < 8; ++i)
     {
         strips[i]->setVisible (song != nullptr && ! showingNotes);
-        if (song != nullptr) strips[i]->setLayer (song->layers[(size_t) i]);
+        if (song != nullptr) strips[i]->setLayer (song->layers[(size_t) i], engine.layerStatus (i));
     }
     for (int k = 0; k < 12; ++k)
     {
@@ -353,6 +381,7 @@ void MainComponent::timerCallback()
 void MainComponent::showMenu()
 {
     juce::PopupMenu menu;
+    menu.addItem (4, juce::String::fromUTF8 ("Biblioteca de sonidos…"));
     menu.addItem (1, juce::String::fromUTF8 ("Salida de audio…"));
     menu.addItem (2, juce::String::fromUTF8 ("Controles MIDI…"));
     menu.addItem (3, juce::String::fromUTF8 ("Editar canción y sonidos…"), current() != nullptr);
@@ -361,6 +390,7 @@ void MainComponent::showMenu()
         if (r == 1) openAudioSettings();
         if (r == 2) openMidiLearn();
         if (r == 3) openEditor();
+        if (r == 4) openLibrary (0);
     });
 }
 
@@ -390,13 +420,30 @@ void MainComponent::openEditor()
 {
     auto* song = current();
     if (song == nullptr) return;
-    openDialog ("Preparar patch", new SongEditor (*song, [this] (const gk::Song& s, bool reload) { update (s, reload); }), this);
+    auto onChange = [this] (const gk::Song& edited, bool reload)
+    {
+        // Sounds are chosen in the library; keep the session's current ones.
+        auto copy = edited;
+        if (auto* live = current())
+            for (size_t i = 0; i < 8; ++i) copy.layers[i].sound = live->layers[i].sound;
+        update (copy, reload);
+    };
+    auto soundFor = [this] (int i) { auto* s = current(); return s != nullptr ? s->layers[(size_t) i].sound : gk::SoundRef(); };
+    openDialog ("Preparar patch", new SongEditor (*song, onChange, [this] (int i) { openLibrary (i); }, soundFor), this);
+}
+
+void MainComponent::openLibrary (int strip)
+{
+    auto* song = current();
+    libraryView.setBounds (getLocalBounds());
+    libraryView.open (strip, song != nullptr ? song->layers[(size_t) strip].sound : gk::SoundRef());
 }
 
 // MARK: - Layout and painting
 
 void MainComponent::resized()
 {
+    libraryView.setBounds (getLocalBounds());
     auto r = getLocalBounds();
     topBar = r.removeFromTop (68);
     {
@@ -414,7 +461,7 @@ void MainComponent::resized()
         masterBox = t.removeFromRight (220).withSizeKeepingCentre (220, 48);
         master.setBounds (masterBox.withTrimmedLeft (74).withTrimmedRight (40).withSizeKeepingCentre (masterBox.getWidth() - 114, 44));
         t.removeFromRight (10);
-        panicButton.setBounds (t.removeFromRight (124).withSizeKeepingCentre (124, 44));
+        panicButton.setBounds (t.removeFromRight (132).withSizeKeepingCentre (132, 44));
 
         auto seg = t.withSizeKeepingCentre (200, 38);
         mixTab.setBounds (seg.removeFromLeft (100));

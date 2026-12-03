@@ -132,9 +132,10 @@ ChannelStrip::ChannelStrip (int i) : index (i)
     addAndMakeVisible (toggle);
 }
 
-void ChannelStrip::setLayer (const gk::Layer& l)
+void ChannelStrip::setLayer (const gk::Layer& l, const juce::String& st)
 {
     layer = l;
+    status = st;
     fader.setValue (l.volume);
     toggle.setButtonText (l.muted ? "APAGADO" : "ACTIVO");
     toggle.fill = l.muted ? GK::well : GK::raised;
@@ -164,13 +165,16 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.drawText (gk::stripNames[index], headerArea.reduced (8, 0), juce::Justification::centredLeft, true);
 
     auto s = soundArea.reduced (8, 7);
-    g.setColour (GK::text);
+    const bool loading = status == "loading", failed = status.isNotEmpty() && ! loading;
+    g.setColour (failed ? GK::panic : GK::text);
     g.setFont (GK::font (14.0f));
-    g.drawText (gk::instrumentLabel (layer.instrument), s.removeFromTop (18), juce::Justification::centredLeft, true);
+    g.drawText (gk::soundName (layer.sound), s.removeFromTop (18), juce::Justification::centredLeft, true);
     g.setColour (GK::muted);
     g.setFont (GK::mono (11.0f));
-    g.drawText (gk::midiName (layer.lowKey) + " - " + gk::midiName (layer.highKey), s,
-                juce::Justification::centredLeft, true);
+    const auto format = layer.sound.kind == "builtin" ? juce::String ("G-KEYS") : gk::formatLabel (layer.sound.kind);
+    g.drawText (loading ? juce::String::fromUTF8 ("Cargando…") : failed ? juce::String ("No disponible")
+                        : format + " " + gk::midiName (layer.lowKey) + "-" + gk::midiName (layer.highKey),
+                s, juce::Justification::centredLeft, true);
     g.setColour (GK::well);
     g.fillRect (soundArea.withTop (soundArea.getBottom() - 1));
 
@@ -187,14 +191,7 @@ void ChannelStrip::mouseUp (const juce::MouseEvent& e)
     }
     else if (soundArea.contains (e.getPosition()))
     {
-        juce::PopupMenu menu;
-        for (int i = 0; i < gk::instrumentCount; ++i)
-            menu.addItem (i + 1, gk::instrumentLabel (i), true, i == layer.instrument);
-        juce::Component::SafePointer<ChannelStrip> safe (this);
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int result)
-        {
-            if (safe != nullptr && result > 0 && safe->onInstrument) safe->onInstrument (result - 1);
-        });
+        if (onChooseSound) onChooseSound();
     }
 }
 

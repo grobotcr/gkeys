@@ -6,13 +6,29 @@
 
 namespace gk
 {
-// Sounds in GKeys.sf2 (bank 0): Warm Grand, Soft Electric, Air Pad.
-constexpr int instrumentCount = 3;
-juce::String instrumentLabel (int instrument);
+/// Where a layer's sound comes from.
+/// kind: "builtin" (GKeys.sf2, preset 0-2), "sf2" (file + preset index),
+/// "sfz" (file) or "wav" (folder of WAV/AIFF/FLAC samples).
+struct SoundRef
+{
+    juce::String kind = "builtin";
+    juce::String path;
+    int preset = 0;
+    juce::String name;
+
+    bool operator== (const SoundRef& o) const { return kind == o.kind && path == o.path && preset == o.preset; }
+    bool operator!= (const SoundRef& o) const { return ! (*this == o); }
+};
+
+constexpr int builtinCount = 3;
+juce::String builtinName (int preset);
+SoundRef builtinSound (int preset);
+juce::String soundName (const SoundRef&);
+juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
 struct Layer
 {
-    int instrument = 0;
+    SoundRef sound;
     double volume = 0.0;
     int lowKey = 0;
     int highKey = 127;
@@ -46,6 +62,7 @@ struct Session
     double padVolume = 0.18;
     double reverb = 0.12;
     double cutoff = 18000.0;
+    juce::StringArray libraryFolders;
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);

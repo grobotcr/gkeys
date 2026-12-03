@@ -17,8 +17,13 @@ jobs:
       - name: Compilar app universal (Apple Silicon e Intel)
         working-directory: escritorio
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DGKEYS_TESTS=ON
           cmake --build build --config Release -j 4
+      - name: Probar SF2, SFZ y carpetas WAV
+        working-directory: escritorio
+        run: |
+          python3 tests/crear_biblioteca_prueba.py "$RUNNER_TEMP/biblioteca" ../App/Resources/GKeys.sf2
+          build/gkeys_render_test_artefacts/Release/gkeys_render_test "$RUNNER_TEMP/biblioteca"
       - name: Firmar localmente y comprimir
         working-directory: escritorio
         run: |

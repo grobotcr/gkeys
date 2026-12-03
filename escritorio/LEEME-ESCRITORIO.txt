@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.11
+G-KEYS PARA MAC Y WINDOWS · prueba 0.12
 
 Es la misma app de escenario del iPad, con el mismo diseño y el mismo banco de
 sonidos (piano cálido, piano eléctrico y pad atmosférico).
@@ -18,11 +18,21 @@ WINDOWS (10 u 11, 64 bits)
 3. En el menú (☰) > Salida de audio, elige ASIO y el driver de tu interfaz
    (por ejemplo Focusrite USB ASIO) para tener la menor latencia.
 
+BIBLIOTECA DE SONIDOS
+- Clic en el nombre del sonido de cualquier canal (o menú ☰ > Biblioteca de sonidos).
+- "+ Agregar carpeta": elige la carpeta donde guardas tus sonidos. G-KEYS busca
+  dentro de ella (y sus subcarpetas) bancos SF2, instrumentos SFZ y carpetas de
+  muestras WAV, AIFF o FLAC nombradas por nota (por ejemplo Piano_C4_v1.wav).
+- Elige el sonido, pulsa "Escuchar" para probarlo y "Cargar en ..." para ponerlo
+  en el canal. Cada canción recuerda los sonidos de sus 8 canales.
+- Clic derecho en una carpeta para quitarla de la biblioteca.
+- Las librerías protegidas de Kontakt (con .nicnt, .nkx o .nkc) solo funcionan
+  dentro de Kontakt y no se pueden abrir en G-KEYS.
+
 USO
 - El teclado MIDI se detecta solo al conectarlo.
 - Menú (☰) > Controles MIDI: asigna faders y botones del Oxygen 61.
 - Clic en el nombre de color de un canal: editar canción, zonas y transposición.
-- Clic en el sonido de un canal: cambiar de sonido.
 - Clic derecho en una canción: editar, subir, bajar o eliminar.
 - Las canciones se guardan solas:
   Mac: ~/Library/G-KEYS/sesion.json

@@ -72,9 +72,9 @@ class ChannelStrip : public juce::Component
 {
 public:
     explicit ChannelStrip (int index);
-    void setLayer (const gk::Layer&);
+    void setLayer (const gk::Layer&, const juce::String& status);
     std::function<void()> onEdit;
-    std::function<void (int instrument)> onInstrument;
+    std::function<void()> onChooseSound;
     std::function<void (double)> onVolume;
     std::function<void()> onToggle;
 
@@ -85,6 +85,7 @@ public:
 private:
     int index;
     gk::Layer layer;
+    juce::String status;
     Fader fader { true };
     FlatButton toggle;
     juce::Rectangle<int> headerArea, soundArea, valueArea;

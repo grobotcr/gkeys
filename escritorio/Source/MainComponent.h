@@ -2,6 +2,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Engine.h"
 #include "Widgets.h"
+#include "Library.h"
+#include "LibraryComponent.h"
 #include <set>
 
 /// The stage screen: top bar, setlist, tonic pad, eight channels, effects and keyboard.
@@ -30,10 +32,12 @@ private:
     void openAudioSettings();
     void openMidiLearn();
     void openEditor();
+    void openLibrary (int strip);
     void timerCallback() override;
 
     Engine engine;
     gk::Session session;
+    Library library;
     int padKey = -1;
     juce::String learning;
     std::set<int> heldButtons;
@@ -48,6 +52,7 @@ private:
     juce::Viewport songViewport;
     KeyboardView keyboard;
     juce::TextEditor notes;
+    LibraryComponent libraryView { library };
 
     juce::Rectangle<int> topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
                          effectsArea, keyboardPanel, notesPanel, padStatusArea;

@@ -8,14 +8,37 @@ const char* const actionIds[13] = { "master", "layerOne", "layerTwo", "layerThre
                                     "layerFive", "layerSix", "layerSeven", "layerEight",
                                     "padVolume", "nextSong", "previousSong", "padToggle" };
 
-juce::String instrumentLabel (int instrument)
+juce::String builtinName (int preset)
 {
-    switch (instrument)
+    switch (preset)
     {
         case 1:  return juce::String::fromUTF8 ("Piano eléctrico");
         case 2:  return juce::String::fromUTF8 ("Pad atmosférico");
         default: return juce::String::fromUTF8 ("Piano cálido");
     }
+}
+
+SoundRef builtinSound (int preset)
+{
+    SoundRef s;
+    s.kind = "builtin";
+    s.preset = juce::jlimit (0, builtinCount - 1, preset);
+    s.name = builtinName (s.preset);
+    return s;
+}
+
+juce::String soundName (const SoundRef& s)
+{
+    if (s.name.isNotEmpty()) return s.name;
+    if (s.kind == "builtin") return builtinName (s.preset);
+    return juce::File (s.path).getFileNameWithoutExtension();
+}
+
+juce::String formatLabel (const juce::String& kind)
+{
+    if (kind == "sfz") return "SFZ";
+    if (kind == "wav") return "WAV";
+    return "SF2";
 }
 
 juce::String noteName (int pitchClass)
@@ -50,16 +73,21 @@ Song makeSong (const juce::String& title, int key, Layer first, Layer second)
     s.layers[1] = second;
     const int extras[6] = { 0, 2, 2, 2, 1, 1 };
     for (int i = 0; i < 6; ++i)
-        s.layers[(size_t) i + 2] = Layer { extras[i], 0.0 };
+    {
+        Layer l;
+        l.sound = builtinSound (extras[i]);
+        s.layers[(size_t) i + 2] = l;
+    }
     return s;
 }
 
 Session starterSession()
 {
     Session s;
-    s.songs.push_back (makeSong ("Piano + ambiente", 0, { 0, 0.85 }, { 2, 0.32 }));
-    s.songs.push_back (makeSong (juce::String::fromUTF8 ("Momento de oración"), 7, { 1, 0.75 }, { 2, 0.48 }));
-    s.songs.push_back (makeSong (juce::String::fromUTF8 ("Cierre / ministración"), 2, { 2, 0.65 }, { 0, 0.64 }));
+    auto layer = [] (int preset, double volume) { Layer l; l.sound = builtinSound (preset); l.volume = volume; return l; };
+    s.songs.push_back (makeSong ("Piano + ambiente", 0, layer (0, 0.85), layer (2, 0.32)));
+    s.songs.push_back (makeSong (juce::String::fromUTF8 ("Momento de oración"), 7, layer (1, 0.75), layer (2, 0.48)));
+    s.songs.push_back (makeSong (juce::String::fromUTF8 ("Cierre / ministración"), 2, layer (2, 0.65), layer (0, 0.64)));
     s.selected = s.songs.front().id;
     return s;
 }
@@ -74,7 +102,12 @@ juce::File dataFolder()
 static juce::var layerToVar (const Layer& l)
 {
     auto* o = new juce::DynamicObject();
-    o->setProperty ("instrument", l.instrument);
+    auto* sound = new juce::DynamicObject();
+    sound->setProperty ("kind", l.sound.kind);
+    sound->setProperty ("path", l.sound.path);
+    sound->setProperty ("preset", l.sound.preset);
+    sound->setProperty ("name", l.sound.name);
+    o->setProperty ("sound", juce::var (sound));
     o->setProperty ("volume", l.volume);
     o->setProperty ("lowKey", l.lowKey);
     o->setProperty ("highKey", l.highKey);
@@ -87,7 +120,20 @@ static Layer layerFromVar (const juce::var& v, Layer fallback)
 {
     if (! v.isObject()) return fallback;
     Layer l;
-    l.instrument = juce::jlimit (0, instrumentCount - 1, (int) v.getProperty ("instrument", fallback.instrument));
+    auto sound = v.getProperty ("sound", {});
+    if (sound.isObject())
+    {
+        l.sound.kind = sound.getProperty ("kind", "builtin").toString();
+        l.sound.path = sound.getProperty ("path", "").toString();
+        l.sound.preset = (int) sound.getProperty ("preset", 0);
+        l.sound.name = sound.getProperty ("name", "").toString();
+        if (l.sound.kind == "builtin") l.sound = builtinSound (l.sound.preset);
+    }
+    else
+    {
+        // Sessions from version 0.11 stored only the built-in instrument number.
+        l.sound = builtinSound ((int) v.getProperty ("instrument", fallback.sound.preset));
+    }
     l.volume = juce::jlimit (0.0, 1.0, (double) v.getProperty ("volume", fallback.volume));
     l.lowKey = juce::jlimit (0, 127, (int) v.getProperty ("lowKey", 0));
     l.highKey = juce::jlimit (l.lowKey, 127, (int) v.getProperty ("highKey", 127));
@@ -117,7 +163,7 @@ Session loadSession()
             s.songs.push_back (song);
         }
     }
-    if (s.songs.empty()) return starterSession();
+    if (s.songs.empty()) s.songs = starterSession().songs;
     s.selected = root.getProperty ("selected", "").toString();
     if (auto* obj = root.getProperty ("assignments", {}).getDynamicObject())
         for (auto& p : obj->getProperties())
@@ -126,6 +172,8 @@ Session loadSession()
     s.padVolume = juce::jlimit (0.0, 0.6, (double) root.getProperty ("padVolume", 0.18));
     s.reverb = juce::jlimit (0.0, 1.0, (double) root.getProperty ("reverb", 0.12));
     s.cutoff = juce::jlimit (500.0, 18000.0, (double) root.getProperty ("cutoff", 18000.0));
+    if (auto* folders = root.getProperty ("libraryFolders", {}).getArray())
+        for (auto& f : *folders) s.libraryFolders.addIfNotAlreadyThere (f.toString());
 
     bool found = false;
     for (auto& song : s.songs) found = found || song.id == s.selected;
@@ -158,6 +206,9 @@ bool saveSession (const Session& s)
     root->setProperty ("padVolume", s.padVolume);
     root->setProperty ("reverb", s.reverb);
     root->setProperty ("cutoff", s.cutoff);
+    juce::Array<juce::var> folders;
+    for (auto& f : s.libraryFolders) folders.add (f);
+    root->setProperty ("libraryFolders", folders);
     return dataFolder().getChildFile ("sesion.json").replaceWithText (juce::JSON::toString (juce::var (root)));
 }
 } // namespace gk

@@ -1,19 +1,10 @@
 #include "Engine.h"
-#include "tsf.h"
-#include "BinaryData.h"
 
 Engine::Engine()
 {
-    inst = tsf_load_memory (BinaryData::GKeys_sf2, BinaryData::GKeys_sf2Size);
-    if (inst == nullptr)
-    {
-        errorText = juce::String::fromUTF8 ("No se encontró el banco de sonidos.");
-    }
-    else
-    {
-        drone = tsf_copy (inst);
-        tsf_channel_set_bank_preset (drone, 0, 0, 2);
-    }
+    juce::String droneError;
+    drone = sources::create (gk::builtinSound (2), droneError);
+    if (drone == nullptr) errorText = droneError;
 
     auto saved = juce::XmlDocument::parse (gk::dataFolder().getChildFile ("audio.xml"));
     auto result = deviceManager.initialise (0, 2, saved.get(), true);
@@ -21,18 +12,18 @@ Engine::Engine()
     deviceManager.addAudioCallback (this);
     deviceManager.addMidiInputDeviceCallback ({}, this);
     enableMidiInputs();
-    startTimer (2000);
+    startTimer (500);
 }
 
 Engine::~Engine()
 {
+    alive->store (false);
     stopTimer();
+    loader.removeAllJobs (true, 4000);
     saveDeviceState();
     deviceManager.removeMidiInputDeviceCallback ({}, this);
     deviceManager.removeAudioCallback (this);
     deviceManager.closeAudioDevice();
-    if (drone != nullptr) tsf_close (drone);
-    if (inst != nullptr) tsf_close (inst);
 }
 
 void Engine::saveDeviceState()
@@ -48,7 +39,22 @@ void Engine::enableMidiInputs()
             deviceManager.setMidiInputDeviceEnabled (device.identifier, true);
 }
 
-void Engine::timerCallback() { enableMidiInputs(); }
+void Engine::timerCallback()
+{
+    static int ticks = 0;
+    if (++ticks % 4 == 0) enableMidiInputs();
+
+    // Free sources that finished their release tails, outside the audio lock.
+    std::vector<std::unique_ptr<LayerSource>> done;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        for (auto it = retired.begin(); it != retired.end();)
+        {
+            if ((*it)->isSilent()) { done.push_back (std::move (*it)); it = retired.erase (it); }
+            else ++it;
+        }
+    }
+}
 
 int Engine::midiInputCount() const { return juce::MidiInput::getAvailableDevices().size(); }
 
@@ -59,43 +65,80 @@ juce::String Engine::outputName() const
     return "Sin salida de audio";
 }
 
-// MARK: - Song and levels
+float Engine::cpuPercent() const { return (float) deviceManager.getCpuUsage() * 100.0f; }
 
-void Engine::applyLayers()
+// MARK: - Loading sounds
+
+void Engine::requestSound (int slot, const gk::SoundRef& ref)
 {
-    if (inst == nullptr || ! hasSong) return;
-    for (int i = 0; i < 8; ++i)
+    if (slot < 8 && requested[(size_t) slot] == ref && (sources[(size_t) slot] != nullptr || status[(size_t) slot] == "loading"))
+        return;
+    requested[(size_t) slot] = ref;
+    const int gen = ++generation[(size_t) slot];
+    if (slot < 8) status[(size_t) slot] = "loading";
+    if (onStatusChanged) onStatusChanged();
+
+    const double rate = sampleRate;
+    const int block = blockSize;
+    auto stillAlive = alive;
+    loader.addJob ([this, slot, gen, ref, rate, block, stillAlive]
     {
-        auto& layer = song.layers[(size_t) i];
-        tsf_channel_set_volume (inst, i, layer.muted ? 0.0f : (float) layer.volume);
-    }
+        juce::String error;
+        auto source = std::make_shared<std::unique_ptr<LayerSource>> (sources::create (ref, error));
+        if (*source != nullptr) (*source)->prepare (rate, block);
+        juce::MessageManager::callAsync ([this, slot, gen, source, error, stillAlive]
+        {
+            if (stillAlive->load()) install (slot, gen, std::move (*source), error);
+        });
+    });
 }
+
+void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, const juce::String& error)
+{
+    if (gen != generation[(size_t) slot]) return; // a newer request replaced this one
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        if (sources[(size_t) slot] != nullptr)
+        {
+            sources[(size_t) slot]->allNotesOff (false);
+            retired.push_back (std::move (sources[(size_t) slot]));
+        }
+        sources[(size_t) slot] = std::move (source);
+    }
+    if (slot < 8) status[(size_t) slot] = sources[(size_t) slot] != nullptr ? juce::String() : error;
+    if (slot == 8 && sources[8] != nullptr)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            for (int note : { 60, 64, 67 }) sources[8]->noteOn (note, 0.7f);
+        }
+        juce::Timer::callAfterDelay (1400, [this]
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            if (sources[8] != nullptr) sources[8]->allNotesOff (false);
+        });
+    }
+    if (onStatusChanged) onStatusChanged();
+}
+
+void Engine::auditionSound (const gk::SoundRef& ref)
+{
+    requestSound (8, ref);
+}
+
+// MARK: - Song and levels
 
 void Engine::loadSong (const gk::Song& next)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    song = next;
-    hasSong = true;
-    if (inst == nullptr) return;
-    // Notes already sounding keep their old preset; new notes use the new one.
-    for (int i = 0; i < 8; ++i)
-        tsf_channel_set_bank_preset (inst, i, 0, song.layers[(size_t) i].instrument);
-    applyLayers();
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        song = next;
+        hasSong = true;
+    }
+    for (int i = 0; i < 8; ++i) requestSound (i, next.layers[(size_t) i].sound);
 }
 
-void Engine::updateSong (const gk::Song& updated)
-{
-    const juce::SpinLock::ScopedLockType sl (lock);
-    bool presetsChanged = false;
-    for (int i = 0; i < 8; ++i)
-        presetsChanged = presetsChanged || song.layers[(size_t) i].instrument != updated.layers[(size_t) i].instrument;
-    song = updated;
-    hasSong = true;
-    if (inst != nullptr && presetsChanged)
-        for (int i = 0; i < 8; ++i)
-            tsf_channel_set_bank_preset (inst, i, 0, song.layers[(size_t) i].instrument);
-    applyLayers();
-}
+void Engine::updateSong (const gk::Song& updated) { loadSong (updated); }
 
 void Engine::setMaster (double v) { master = (float) v; }
 void Engine::setPadLevel (double v) { padLevel = (float) v; }
@@ -107,27 +150,22 @@ void Engine::setDrone (int midiNote)
     const juce::SpinLock::ScopedLockType sl (lock);
     if (drone == nullptr) return;
     if (droneNote >= 0)
-        for (int offset : { 0, 7, 12 })
-            tsf_channel_note_off (drone, 0, droneNote + offset);
+        for (int offset : { 0, 7, 12 }) drone->noteOff (droneNote + offset);
     droneNote = midiNote;
     if (droneNote >= 0)
     {
-        tsf_channel_note_on (drone, 0, droneNote, 82.0f / 127.0f);
-        tsf_channel_note_on (drone, 0, droneNote + 7, 40.0f / 127.0f);
-        tsf_channel_note_on (drone, 0, droneNote + 12, 53.0f / 127.0f);
+        drone->noteOn (droneNote, 82.0f / 127.0f);
+        drone->noteOn (droneNote + 7, 40.0f / 127.0f);
+        drone->noteOn (droneNote + 12, 53.0f / 127.0f);
     }
 }
 
 void Engine::panic()
 {
     const juce::SpinLock::ScopedLockType sl (lock);
-    if (inst != nullptr)
-        for (int i = 0; i < 8; ++i)
-        {
-            tsf_channel_midi_control (inst, i, 64, 0);
-            tsf_channel_sounds_off_all (inst, i);
-        }
-    if (drone != nullptr) tsf_channel_sounds_off_all (drone, 0);
+    for (auto& s : sources) if (s != nullptr) s->allNotesOff (true);
+    for (auto& s : retired) s->allNotesOff (true);
+    if (drone != nullptr) drone->allNotesOff (true);
     droneNote = -1;
 }
 
@@ -149,8 +187,7 @@ void Engine::handle (const juce::MidiMessage& m)
         if (cc == 64)
         {
             const juce::SpinLock::ScopedLockType sl (lock);
-            if (inst != nullptr)
-                for (int i = 0; i < 8; ++i) tsf_channel_midi_control (inst, i, 64, value);
+            for (int i = 0; i < 8; ++i) if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setSustain (value >= 64);
         }
         else if (cc != 0 && cc != 32 && cc != 120 && cc != 123)
         {
@@ -160,7 +197,7 @@ void Engine::handle (const juce::MidiMessage& m)
     }
 
     const juce::SpinLock::ScopedLockType sl (lock);
-    if (inst == nullptr || ! hasSong) return;
+    if (! hasSong) return;
 
     if (m.isNoteOn())
     {
@@ -168,10 +205,10 @@ void Engine::handle (const juce::MidiMessage& m)
         for (int i = 0; i < 8; ++i)
         {
             auto& layer = song.layers[(size_t) i];
-            if (layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
+            auto& source = sources[(size_t) i];
+            if (source == nullptr || layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
             const int played = note + layer.transpose;
-            if (played >= 0 && played <= 127)
-                tsf_channel_note_on (inst, i, played, m.getFloatVelocity());
+            if (played >= 0 && played <= 127) source->noteOn (played, m.getFloatVelocity());
         }
     }
     else if (m.isNoteOff())
@@ -180,12 +217,14 @@ void Engine::handle (const juce::MidiMessage& m)
         for (int i = 0; i < 8; ++i)
         {
             const int played = note + song.layers[(size_t) i].transpose;
-            if (played >= 0 && played <= 127) tsf_channel_note_off (inst, i, played);
+            if (played < 0 || played > 127) continue;
+            if (sources[(size_t) i] != nullptr) sources[(size_t) i]->noteOff (played);
         }
     }
     else if (m.isPitchWheel())
     {
-        for (int i = 0; i < 8; ++i) tsf_channel_set_pitchwheel (inst, i, m.getPitchWheelValue());
+        for (int i = 0; i < 8; ++i)
+            if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setPitchBend (m.getPitchWheelValue());
     }
     // Program changes never alter a live patch by accident.
 }
@@ -196,20 +235,12 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     const juce::SpinLock::ScopedLockType sl (lock);
     sampleRate = device->getCurrentSampleRate();
-    const int block = juce::jmax (512, device->getCurrentBufferSizeSamples());
-    interleaved.assign ((size_t) block * 2, 0.0f);
-    droneBuffer.assign ((size_t) block * 2, 0.0f);
-    work.setSize (2, block);
-    if (inst != nullptr)
-    {
-        tsf_set_output (inst, TSF_STEREO_INTERLEAVED, (int) sampleRate, -6.0f);
-        tsf_set_max_voices (inst, 192);
-    }
-    if (drone != nullptr)
-    {
-        tsf_set_output (drone, TSF_STEREO_INTERLEAVED, (int) sampleRate, -6.0f);
-        tsf_set_max_voices (drone, 16);
-    }
+    blockSize = juce::jmax (512, device->getCurrentBufferSizeSamples());
+    work.setSize (2, blockSize);
+    droneWork.setSize (2, blockSize);
+    for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
+    for (auto& s : retired) s->prepare (sampleRate, blockSize);
+    if (drone != nullptr) drone->prepare (sampleRate, blockSize);
     reverb.setSampleRate (sampleRate);
     reverb.reset();
     lowL.reset();
@@ -217,14 +248,12 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     appliedCutoff = appliedReverb = -1.0f;
 }
 
-void Engine::audioDeviceStopped() {}
-
 void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputs, int numOutputs,
                                                int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
     for (int c = 0; c < numOutputs; ++c)
         if (outputs[c] != nullptr) juce::FloatVectorOperations::clear (outputs[c], numSamples);
-    if (inst == nullptr || numOutputs == 0) return;
+    if (numOutputs == 0) return;
 
     const float cut = cutoff.load();
     if (cut != appliedCutoff)
@@ -247,21 +276,31 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
         appliedReverb = rv;
     }
 
+    float peak = 0.0f;
     int done = 0;
     while (done < numSamples)
     {
         const int n = juce::jmin (numSamples - done, work.getNumSamples());
-        {
-            const juce::SpinLock::ScopedLockType sl (lock);
-            tsf_render_float (inst, interleaved.data(), n, 0);
-            tsf_render_float (drone, droneBuffer.data(), n, 0);
-        }
         auto* l = work.getWritePointer (0);
         auto* r = work.getWritePointer (1);
-        for (int i = 0; i < n; ++i)
+        auto* dl = droneWork.getWritePointer (0);
+        auto* dr = droneWork.getWritePointer (1);
+        juce::FloatVectorOperations::clear (l, n);
+        juce::FloatVectorOperations::clear (r, n);
+        juce::FloatVectorOperations::clear (dl, n);
+        juce::FloatVectorOperations::clear (dr, n);
         {
-            l[i] = interleaved[(size_t) i * 2];
-            r[i] = interleaved[(size_t) i * 2 + 1];
+            const juce::SpinLock::ScopedLockType sl (lock);
+            for (int i = 0; i < 8; ++i)
+            {
+                auto& s = sources[(size_t) i];
+                if (s == nullptr) continue;
+                const auto& layer = song.layers[(size_t) i];
+                s->renderAdd (l, r, n, layer.muted ? 0.0f : (float) layer.volume);
+            }
+            for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
+            if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);
+            if (drone != nullptr) drone->renderAdd (dl, dr, n, 1.0f);
         }
         if (appliedCutoff < 17999.0f)
         {
@@ -273,8 +312,9 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
         const float pad = padLevel.load(), gain = master.load();
         for (int i = 0; i < n; ++i)
         {
-            const float outL = (l[i] + droneBuffer[(size_t) i * 2] * pad) * gain;
-            const float outR = (r[i] + droneBuffer[(size_t) i * 2 + 1] * pad) * gain;
+            const float outL = (l[i] + dl[i] * pad) * gain;
+            const float outR = (r[i] + dr[i] * pad) * gain;
+            peak = juce::jmax (peak, std::abs (outL), std::abs (outR));
             if (numOutputs == 1)
             {
                 if (outputs[0] != nullptr) outputs[0][done + i] = 0.5f * (outL + outR);
@@ -287,4 +327,5 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
         }
         done += n;
     }
+    meter = juce::jmax (peak, meter.load() * 0.85f);
 }

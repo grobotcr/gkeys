@@ -18,8 +18,15 @@ jobs:
         working-directory: escritorio
         shell: pwsh
         run: |
-          cmake -B build -A x64
+          cmake -B build -A x64 -DGKEYS_TESTS=ON
           cmake --build build --config Release --parallel 4
+      - name: Probar SF2, SFZ y carpetas WAV
+        working-directory: escritorio
+        shell: pwsh
+        run: |
+          python tests/crear_biblioteca_prueba.py "$env:RUNNER_TEMP/biblioteca" ../App/Resources/GKeys.sf2
+          ./build/gkeys_render_test_artefacts/Release/gkeys_render_test.exe "$env:RUNNER_TEMP/biblioteca"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Comprimir
         working-directory: escritorio
         shell: pwsh

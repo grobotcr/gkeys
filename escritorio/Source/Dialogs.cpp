@@ -25,8 +25,9 @@ static void styleSlider (juce::Slider& s, int lo, int hi)
     s.setColour (juce::Slider::textBoxOutlineColourId, GK::line);
 }
 
-SongEditor::SongEditor (const gk::Song& s, std::function<void (const gk::Song&, bool)> onChange)
-    : song (s), changed (std::move (onChange))
+SongEditor::SongEditor (const gk::Song& s, std::function<void (const gk::Song&, bool)> onChange,
+                        std::function<void (int)> onChooseSound, std::function<gk::SoundRef (int)> currentSound)
+    : song (s), changed (std::move (onChange)), chooseSound (std::move (onChooseSound)), soundFor (std::move (currentSound))
 {
     for (auto* l : { &titleLabel, &keyLabel, &header })
     {
@@ -57,9 +58,11 @@ SongEditor::SongEditor (const gk::Song& s, std::function<void (const gk::Song&, 
         row.name.setText (gk::stripNames[i], juce::dontSendNotification);
         row.name.setFont (GK::font (14.0f, true));
         row.name.setColour (juce::Label::textColourId, GK::strips[i]);
-        for (int n = 0; n < gk::instrumentCount; ++n) row.sound.addItem (gk::instrumentLabel (n), n + 1);
-        row.sound.setSelectedId (layer.instrument + 1, juce::dontSendNotification);
-        row.sound.onChange = [this, i] { song.layers[(size_t) i].instrument = rows[(size_t) i].sound.getSelectedId() - 1; push (true); };
+        row.sound.setButtonText (gk::soundName (layer.sound));
+        row.sound.fontSize = 13.0f;
+        row.sound.justification = juce::Justification::centredLeft;
+        row.sound.textInset = 10;
+        row.sound.onClick = [this, i] { if (chooseSound) chooseSound (i); };
         styleSlider (row.low, 0, 127);
         styleSlider (row.high, 0, 127);
         styleSlider (row.transpose, -24, 24);
@@ -93,7 +96,21 @@ SongEditor::SongEditor (const gk::Song& s, std::function<void (const gk::Song&, 
     viewport.setViewedComponent (&rowsHolder, false);
     viewport.setScrollBarsShown (true, false);
     addAndMakeVisible (viewport);
-    setSize (720, 640);
+    setSize (760, 640);
+    startTimerHz (4);
+}
+
+void SongEditor::timerCallback()
+{
+    // The library can change a layer's sound while this editor is open.
+    if (! soundFor) return;
+    for (int i = 0; i < 8; ++i)
+    {
+        auto current = soundFor (i);
+        song.layers[(size_t) i].sound = current;
+        if (rows[(size_t) i].sound.getButtonText() != gk::soundName (current))
+            rows[(size_t) i].sound.setButtonText (gk::soundName (current));
+    }
 }
 
 void SongEditor::push (bool reload)
@@ -123,7 +140,7 @@ void SongEditor::resized()
         auto row = juce::Rectangle<int> (0, i * 52, w, 52).reduced (0, 8);
         auto& c = rows[(size_t) i];
         c.name.setBounds (row.removeFromLeft (90));
-        c.sound.setBounds (row.removeFromLeft (170).withTrimmedRight (10));
+        c.sound.setBounds (row.removeFromLeft (210).withTrimmedRight (10));
         const int each = row.getWidth() / 3;
         c.low.setBounds (row.removeFromLeft (each).withTrimmedRight (10));
         c.high.setBounds (row.removeFromLeft (each).withTrimmedRight (10));
