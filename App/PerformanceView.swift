@@ -260,7 +260,7 @@ struct PerformanceView: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     guard var song = model.current else { return }
                     var changed = song.layers[index]
-                    changed.volume = min(1, max(0, 1 - value.location.y / geo.size.height))
+                    changed.volume = min(1.0, max(0.0, 1.0 - Double(value.location.y / geo.size.height)))
                     song.setLayer(changed, at: index)
                     model.update(song)
                 })
