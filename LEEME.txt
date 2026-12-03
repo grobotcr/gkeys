@@ -1,0 +1,18 @@
+G-KEYS para uso privado en iPad Air 5
+
+Esta carpeta contiene el proyecto nativo iPadOS 0.8 adaptado desde Swift Playground
+para XcodeGen. No es una aplicación instalable ni un archivo IPA.
+
+La acción de GitHub incluida compila en un Mac remoto y detecta errores de código,
+pero no firma la app. Un resultado verde de esa acción tampoco es instalable.
+
+Para producir un IPA privado hacen falta una compilación macOS/Xcode, un certificado
+de Apple y un perfil que incluya el identificador del iPad (distribución Ad Hoc).
+La ruta Ad Hoc requiere Apple Developer Program. No publica la app en App Store.
+
+La alternativa gratuita requiere iniciar sesión con Apple Account en Xcode de una
+Mac y ejecutar la app en el iPad; el perfil caduca a los siete días y hay que
+reinstalarla. Este proyecto no se ha compilado ni probado en Xcode todavía.
+
+El banco de sonidos original está en App/Resources/GKeys.sf2. La versión 0.8
+conserva las listas, las capas de sonido, MIDI y controles de audio del proyecto.
