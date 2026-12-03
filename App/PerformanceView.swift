@@ -1,10 +1,10 @@
 import SwiftUI
 
 private enum Palette {
-    static let background = Color(red: 0.047, green: 0.061, blue: 0.082)
-    static let panel = Color(red: 0.095, green: 0.115, blue: 0.145)
-    static let raised = Color(red: 0.14, green: 0.165, blue: 0.20)
-    static let mint = Color(red: 0.54, green: 0.93, blue: 0.72)
+    static let background = Color(red: 0.066, green: 0.078, blue: 0.115)
+    static let panel = Color(red: 0.116, green: 0.132, blue: 0.187)
+    static let raised = Color(red: 0.19, green: 0.215, blue: 0.29)
+    static let mint = Color(red: 0.74, green: 0.84, blue: 1)
     static let text = Color(red: 0.94, green: 0.96, blue: 0.94)
     static let muted = Color(red: 0.57, green: 0.62, blue: 0.65)
 }
@@ -429,6 +429,7 @@ struct MIDISheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden).background(Palette.background)
             .navigationTitle("Controles MIDI")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }
         }
@@ -469,6 +470,7 @@ struct AudioSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden).background(Palette.background)
             .navigationTitle("Salida de audio")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }
         }
@@ -496,6 +498,7 @@ struct SongEditor: View {
                         .font(.footnote).foregroundStyle(.secondary) }
                 }
             }
+            .scrollContentBackground(.hidden).background(Palette.background)
             .navigationTitle("Preparar patch")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }
         }

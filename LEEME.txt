@@ -1,4 +1,4 @@
-G-KEYS para uso privado en iPad Air 5 · prototipo 0.9
+G-KEYS para uso privado en iPad Air 5 · prototipo 0.10
 
 Esta carpeta contiene el proyecto nativo iPadOS 0.8 adaptado desde Swift Playground
 para XcodeGen. No es una aplicación instalable ni un archivo IPA.
@@ -28,3 +28,10 @@ WorshipKeys7 o That Worship Sound. La estética de la interfaz toma como
 referencia la organización para escenario de Sunday Keys y usa diseño propio.
 
 La compilación en Xcode y la prueba de audio real en iPad siguen pendientes.
+
+Interfaz de escenario 0.10: barra de control superior, setlist y pad a la
+izquierda, canales verticales desplazables, teclado cromático de cuatro
+octavas y pestañas Efectos/Notas. Cada canción guarda sus propias notas.
+La apariencia toma como referencia la distribución para tocar en vivo de
+Sunday Keys, con nombre, colores, componentes y sonidos propios de G-KEYS.
+Los sonidos especializados y escenas avanzadas aún no están implementados.

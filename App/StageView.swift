@@ -260,7 +260,7 @@ struct StageView: View {
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(StageColor.muted).padding(.bottom, 8)
         }
-        .frame(width: 112).frame(maxHeight: .infinity)
+        .frame(width: 146).frame(maxHeight: .infinity)
         .background(StageColor.background.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
     }
 
