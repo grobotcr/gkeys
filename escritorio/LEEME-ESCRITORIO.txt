@@ -1,0 +1,31 @@
+G-KEYS PARA MAC Y WINDOWS · prueba 0.11
+
+Es la misma app de escenario del iPad, con el mismo diseño y el mismo banco de
+sonidos (piano cálido, piano eléctrico y pad atmosférico).
+
+MAC (Apple Silicon o Intel, macOS 11 o más nuevo)
+1. Descomprime G-KEYS-Mac.zip y arrastra G-KEYS.app a Aplicaciones.
+2. La primera vez, macOS dice que no puede verificar al desarrollador porque la
+   app no está firmada con Apple Developer. Ábrela así:
+   clic derecho en G-KEYS.app > Abrir > Abrir.
+   Si no aparece la opción: Ajustes del Sistema > Privacidad y seguridad >
+   baja hasta G-KEYS y pulsa "Abrir de todas formas".
+3. Elige tu interfaz en el menú (☰) > Salida de audio.
+
+WINDOWS (10 u 11, 64 bits)
+1. Descomprime G-KEYS-Windows.zip y abre G-KEYS.exe.
+2. Si aparece "Windows protegió su PC": Más información > Ejecutar de todas formas.
+3. En el menú (☰) > Salida de audio, elige ASIO y el driver de tu interfaz
+   (por ejemplo Focusrite USB ASIO) para tener la menor latencia.
+
+USO
+- El teclado MIDI se detecta solo al conectarlo.
+- Menú (☰) > Controles MIDI: asigna faders y botones del Oxygen 61.
+- Clic en el nombre de color de un canal: editar canción, zonas y transposición.
+- Clic en el sonido de un canal: cambiar de sonido.
+- Clic derecho en una canción: editar, subir, bajar o eliminar.
+- Las canciones se guardan solas:
+  Mac: ~/Library/G-KEYS/sesion.json
+  Windows: %APPDATA%\G-KEYS\sesion.json
+
+Sonidos: GKeys.sf2. Motor de sonido: TinySoundFont (licencia MIT).

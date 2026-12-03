@@ -1,0 +1,36 @@
+name: G-KEYS escritorio - Mac
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'escritorio/**'
+      - 'App/Resources/GKeys.sf2'
+      - '.github/workflows/escritorio-mac.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar app universal (Apple Silicon e Intel)
+        working-directory: escritorio
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build --config Release -j 4
+      - name: Firmar localmente y comprimir
+        working-directory: escritorio
+        run: |
+          APP="build/GKeys_artefacts/Release/G-KEYS.app"
+          codesign --force --deep --sign - "$APP"
+          mkdir -p dist
+          cp LEEME-ESCRITORIO.txt dist/
+          ditto "$APP" "dist/G-KEYS.app"
+          cd dist && ditto -c -k --sequesterRsrc --keepParent . ../G-KEYS-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G-KEYS-Mac
+          path: escritorio/G-KEYS-Mac.zip
+          if-no-files-found: error
+          retention-days: 30

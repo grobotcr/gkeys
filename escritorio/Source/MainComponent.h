@@ -1,0 +1,54 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "Engine.h"
+#include "Widgets.h"
+#include <set>
+
+/// The stage screen: top bar, setlist, tonic pad, eight channels, effects and keyboard.
+class MainComponent : public juce::Component, private juce::Timer
+{
+public:
+    MainComponent();
+    ~MainComponent() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    // Session operations (mirror the iPad app's PerformanceModel).
+    gk::Song* current();
+    int currentIndex() const;
+    void select (int index);
+    void step (int delta);
+    void addSong();
+    void update (const gk::Song&, bool reload);
+    void save();
+    void refresh();
+    void togglePad (int key);
+    void handleControl (int cc, int value);
+    void setShowingNotes (bool);
+    void showMenu();
+    void openAudioSettings();
+    void openMidiLearn();
+    void openEditor();
+    void timerCallback() override;
+
+    Engine engine;
+    gk::Session session;
+    int padKey = -1;
+    juce::String learning;
+    std::set<int> heldButtons;
+    bool showingNotes = false;
+
+    FlatButton prev, next, mixTab { "Mezcla" }, notesTab { "Notas" }, panicButton { juce::String::fromUTF8 ("PÁNICO") },
+               menuButton, addButton { "+ Agregar" }, midiStatus, audioStatus;
+    Fader master { false }, padLevel { false }, reverb { false }, brightness { false };
+    juce::OwnedArray<FlatButton> padKeys;
+    juce::OwnedArray<ChannelStrip> strips;
+    SongList songList;
+    juce::Viewport songViewport;
+    KeyboardView keyboard;
+    juce::TextEditor notes;
+
+    juce::Rectangle<int> topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
+                         effectsArea, keyboardPanel, notesPanel, padStatusArea;
+};
