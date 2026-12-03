@@ -14,8 +14,11 @@ struct AudioRouteInfo {
 /// All instrument and MIDI state is confined to the audio control queue.
 final class AudioRig {
     private lazy var engine = AVAudioEngine()
-    private lazy var banks = (0..<2).map { _ in (0..<2).map { _ in AVAudioUnitSampler() } }
+    private lazy var banks = (0..<2).map { _ in (0..<8).map { _ in AVAudioUnitSampler() } }
     private lazy var mixers = (0..<2).map { _ in AVAudioMixerNode() }
+    private lazy var instrumentMix = AVAudioMixerNode()
+    private lazy var filter = AVAudioUnitEQ(numberOfBands: 1)
+    private lazy var reverb = AVAudioUnitReverb()
     private lazy var drone = AVAudioUnitSampler()
     private lazy var droneMix = AVAudioMixerNode()
     private let queue = DispatchQueue(label: "app.gkeys.audio", qos: .userInteractive)
@@ -45,15 +48,26 @@ final class AudioRig {
             try session.setPreferredSampleRate(48_000)
             try session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
+            engine.attach(instrumentMix)
+            engine.attach(filter)
+            engine.attach(reverb)
+            filter.bands[0].filterType = .lowPass
+            filter.bands[0].frequency = 18_000
+            filter.bands[0].bypass = false
+            reverb.loadFactoryPreset(.mediumHall)
+            reverb.wetDryMix = 12
             for i in 0..<2 {
                 engine.attach(mixers[i])
                 for sampler in banks[i] {
                     engine.attach(sampler)
                     engine.connect(sampler, to: mixers[i], format: nil)
                 }
-                engine.connect(mixers[i], to: engine.mainMixerNode, format: nil)
+                engine.connect(mixers[i], to: instrumentMix, format: nil)
                 mixers[i].outputVolume = 0
             }
+            engine.connect(instrumentMix, to: filter, format: nil)
+            engine.connect(filter, to: reverb, format: nil)
+            engine.connect(reverb, to: engine.mainMixerNode, format: nil)
             engine.attach(drone)
             engine.attach(droneMix)
             engine.connect(drone, to: droneMix, format: nil)
@@ -147,12 +161,12 @@ final class AudioRig {
             return
         }
         let next = 1 - currentBank
-        let layers = [newSong.first, newSong.second]
+        let layers = newSong.layers
         do {
-            for index in 0..<2 {
+            for index in 0..<8 {
                 try banks[next][index].loadSoundBankInstrument(
                     at: soundbank, program: UInt8(layers[index].instrument.rawValue), bankMSB: 0x79, bankLSB: 0)
-                banks[next][index].volume = Float(layers[index].volume)
+                banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
             DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar el sonido: \(error.localizedDescription)") }
@@ -203,9 +217,15 @@ final class AudioRig {
     }
     func setLayer(_ index: Int, volume: Double) {
         queue.async { [weak self] in
-            guard let self, (0..<2).contains(index) else { return }
+            guard let self, (0..<8).contains(index) else { return }
             self.banks[self.currentBank][index].volume = Float(volume)
         }
+    }
+    func setReverb(_ value: Double) {
+        queue.async { [weak self] in self?.reverb.wetDryMix = Float(max(0, min(100, value * 100))) }
+    }
+    func setCutoff(_ value: Double) {
+        queue.async { [weak self] in self?.filter.bands[0].frequency = Float(max(500, min(18_000, value))) }
     }
     func updatePlayingSong(_ updated: Song) {
         queue.async { [weak self] in
@@ -270,8 +290,8 @@ final class AudioRig {
             switch kind {
             case 0x90 where b > 0:
                 guard let song else { break }
-                for (i, layer) in [song.first, song.second].enumerated()
-                    where Int(a) >= layer.lowKey && Int(a) <= layer.highKey {
+                for (i, layer) in song.layers.enumerated()
+                    where !layer.isMuted && layer.volume > 0 && Int(a) >= layer.lowKey && Int(a) <= layer.highKey {
                     let note = Int(a) + layer.transpose
                     if (0...127).contains(note) {
                         banks[currentBank][i].startNote(UInt8(note), withVelocity: b, onChannel: channel)
@@ -281,7 +301,7 @@ final class AudioRig {
                 DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
             case 0x80, 0x90:
                 if let song {
-                    for (i, layer) in [song.first, song.second].enumerated() {
+                    for (i, layer) in song.layers.enumerated() {
                         let note = Int(a) + layer.transpose
                         if (0...127).contains(note) {
                             for bank in banks { bank[i].stopNote(UInt8(note), onChannel: channel) }

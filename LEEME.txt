@@ -1,4 +1,4 @@
-G-KEYS para uso privado en iPad Air 5
+G-KEYS para uso privado en iPad Air 5 · prototipo 0.9
 
 Esta carpeta contiene el proyecto nativo iPadOS 0.8 adaptado desde Swift Playground
 para XcodeGen. No es una aplicación instalable ni un archivo IPA.
@@ -14,5 +14,17 @@ La alternativa gratuita requiere iniciar sesión con Apple Account en Xcode de u
 Mac y ejecutar la app en el iPad; el perfil caduca a los siete días y hay que
 reinstalarla. Este proyecto no se ha compilado ni probado en Xcode todavía.
 
-El banco de sonidos original está en App/Resources/GKeys.sf2. La versión 0.8
-conserva las listas, las capas de sonido, MIDI y controles de audio del proyecto.
+El banco de sonidos original está en App/Resources/GKeys.sf2. Esta versión
+añade ocho tiras de mezcla con volumen y silencio independientes, edición de
+instrumento/zona/transposición, MIDI Learn para ocho faders, reverb general y
+filtro pasa-bajos general. Conserva la lista de canciones, las transiciones,
+el pad de tonalidad y los controles de audio del proyecto anterior.
+
+Los rótulos SHIMMER, ARP y LEAD son posiciones preparadas para futuras fuentes
+sonoras. Actualmente usan los tres sonidos originales del banco (piano, piano
+eléctrico y pad), sin arpegiador ni shimmer especializados. Tampoco incluye los
+patches comerciales, muestras, interfaz gráfica ni plugins de Sunday Sounds,
+WorshipKeys7 o That Worship Sound. La estética de la interfaz toma como
+referencia la organización para escenario de Sunday Keys y usa diseño propio.
+
+La compilación en Xcode y la prueba de audio real en iPad siguen pendientes.

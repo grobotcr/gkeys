@@ -25,6 +25,9 @@ struct Layer: Codable, Equatable {
     var lowKey: Int = 0
     var highKey: Int = 127
     var transpose: Int = 0
+    // Optional so that sessions saved by the first iPad release remain readable.
+    var muted: Bool? = nil
+    var isMuted: Bool { muted == true }
 }
 
 struct Song: Identifiable, Codable, Equatable {
@@ -33,6 +36,29 @@ struct Song: Identifiable, Codable, Equatable {
     var key: Int
     var first: Layer
     var second: Layer
+    var extraLayers: [Layer]? = nil
+    static let stripNames = ["PIANO", "PAD", "PIANO 2", "B. PAD", "SHIMMER", "H. PAD", "ARP", "LEAD"]
+    static let extraDefaults: [Layer] = [
+        Layer(instrument: .piano, volume: 0), Layer(instrument: .pad, volume: 0),
+        Layer(instrument: .pad, volume: 0), Layer(instrument: .pad, volume: 0),
+        Layer(instrument: .electric, volume: 0), Layer(instrument: .electric, volume: 0)
+    ]
+    var layers: [Layer] {
+        [first, second] + (0..<6).map { index in
+            let extras = extraLayers ?? []
+            return index < extras.count ? extras[index] : Self.extraDefaults[index]
+        }
+    }
+    mutating func setLayer(_ layer: Layer, at index: Int) {
+        guard (0..<8).contains(index) else { return }
+        if index == 0 { first = layer }
+        else if index == 1 { second = layer }
+        else {
+            var extras = Array(layers.dropFirst(2))
+            extras[index - 2] = layer
+            extraLayers = extras
+        }
+    }
     static let starter: [Song] = [
         Song(title: "Piano + ambiente", key: 0,
              first: Layer(instrument: .piano, volume: 0.85),
@@ -47,13 +73,27 @@ struct Song: Identifiable, Codable, Equatable {
 }
 
 enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
-    case master, layerOne, layerTwo, padVolume, nextSong, previousSong, padToggle
+    case master, layerOne, layerTwo, layerThree, layerFour, layerFive, layerSix, layerSeven, layerEight
+    case padVolume, nextSong, previousSong, padToggle
     var id: String { rawValue }
+    var layerIndex: Int? {
+        switch self {
+        case .layerOne: 0
+        case .layerTwo: 1
+        case .layerThree: 2
+        case .layerFour: 3
+        case .layerFive: 4
+        case .layerSix: 5
+        case .layerSeven: 6
+        case .layerEight: 7
+        default: nil
+        }
+    }
     var label: String {
         switch self {
         case .master: "Volumen general"
-        case .layerOne: "Capa 1"
-        case .layerTwo: "Capa 2"
+        case .layerOne, .layerTwo, .layerThree, .layerFour, .layerFive, .layerSix, .layerSeven, .layerEight:
+            "Capa \((layerIndex ?? 0) + 1) · \(Song.stripNames[layerIndex ?? 0])"
         case .padVolume: "Volumen de pad"
         case .nextSong: "Canción siguiente"
         case .previousSong: "Canción anterior"
@@ -69,6 +109,8 @@ struct Session: Codable {
     var master: Double = 0.8
     var padVolume: Double = 0.18
     var bufferMilliseconds: Int = 5
+    var reverbAmount: Double? = nil
+    var cutoffHz: Double? = nil
 }
 
 enum NoteName {

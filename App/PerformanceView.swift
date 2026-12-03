@@ -24,11 +24,8 @@ struct PerformanceView: View {
                         header
                         if let song = model.current {
                             songHeader(song)
-                            HStack(alignment: .top, spacing: 12) {
-                                layerCard(song, number: 1, layer: song.first)
-                                layerCard(song, number: 2, layer: song.second)
-                                stageControls
-                            }
+                            mixerBoard(song)
+                            effectsCard
                             pianoKeyboard
                             padCard
                             masterCard
@@ -203,6 +200,104 @@ struct PerformanceView: View {
         }
         .padding(16).frame(maxWidth: .infinity).frame(height: 283)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func mixerBoard(_ song: Song) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("MEZCLADOR DEL PATCH").font(.system(size: 11, weight: .bold))
+                        .tracking(1.6).foregroundStyle(Palette.mint)
+                    Text("Ocho capas · controla el volumen y silencia cada sonido")
+                        .font(.system(size: 11)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                Label(model.midiSources > 0 ? "MIDI LISTO" : "MIDI DESCONECTADO", systemImage: "cable.connector")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(model.midiSources > 0 ? Palette.mint : Palette.muted)
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 9) {
+                    ForEach(0..<8, id: \.self) { index in
+                        mixerStrip(index, layer: song.layers[index])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(17).background(Palette.panel, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func mixerStrip(_ index: Int, layer: Layer) -> some View {
+        VStack(spacing: 8) {
+            Text(Song.stripNames[index]).font(.system(size: 10, weight: .bold))
+                .foregroundStyle(layer.isMuted ? Palette.muted : Palette.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Menu {
+                ForEach(Instrument.allCases) { sound in
+                    Button(sound.label) {
+                        guard var song = model.current else { return }
+                        var changed = song.layers[index]
+                        changed.instrument = sound
+                        song.setLayer(changed, at: index)
+                        model.update(song, reload: true)
+                    }
+                }
+            } label: {
+                Text(layer.instrument.label).font(.system(size: 9)).lineLimit(1)
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    Capsule().fill(Palette.panel)
+                    Capsule().fill(layer.isMuted ? Palette.muted : Palette.mint)
+                        .frame(height: geo.size.height * layer.volume)
+                }
+                .frame(width: 17).frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    guard var song = model.current else { return }
+                    var changed = song.layers[index]
+                    changed.volume = min(1, max(0, 1 - value.location.y / geo.size.height))
+                    song.setLayer(changed, at: index)
+                    model.update(song)
+                })
+            }.frame(height: 105)
+            Text("\(Int(layer.volume * 100)) %")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+            Button(layer.isMuted ? "ACTIVAR" : "SILENCIO") {
+                guard var song = model.current else { return }
+                var changed = song.layers[index]
+                changed.muted = !changed.isMuted
+                song.setLayer(changed, at: index)
+                model.update(song)
+            }
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(layer.isMuted ? .orange : Palette.muted)
+        }
+        .padding(9).frame(width: 103, height: 217)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private var effectsCard: some View {
+        HStack(spacing: 15) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("COLOR DEL PATCH").font(.system(size: 10, weight: .bold))
+                    .tracking(1.3).foregroundStyle(Palette.mint)
+                Text("Efectos generales").font(.system(size: 11)).foregroundStyle(Palette.muted)
+            }.frame(width: 130, alignment: .leading)
+            Text("REVERB").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.muted)
+            Slider(value: Binding(get: { model.session.reverbAmount ?? 0.12 },
+                                  set: { model.setReverb($0) }), in: 0...1).tint(Palette.mint)
+            Text("HI CUT").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.muted)
+            Slider(value: Binding(get: { model.session.cutoffHz ?? 18_000 },
+                                  set: { model.setCutoff($0) }), in: 500...18_000).tint(Palette.mint)
+            Text("\(Int(model.session.cutoffHz ?? 18_000)) Hz")
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(Palette.muted)
+        }
+        .padding(15).background(Palette.panel, in: RoundedRectangle(cornerRadius: 13))
     }
 
     private var stageControls: some View {
@@ -396,8 +491,7 @@ private struct SongEditor: View {
                             ForEach(0..<12, id: \.self) { Text(NoteName.label($0)).tag($0) }
                         }
                     }
-                    layerEditor(0)
-                    layerEditor(1)
+                    ForEach(0..<8, id: \.self) { index in layerEditor(index) }
                     Section { Text("El pad se puede detener o cambiar de tonalidad sin apagar las notas del teclado.")
                         .font(.footnote).foregroundStyle(.secondary) }
                 }
@@ -410,38 +504,40 @@ private struct SongEditor: View {
 
     @ViewBuilder private func layerEditor(_ index: Int) -> some View {
         if let song = model.current {
-            let layer = index == 0 ? song.first : song.second
-            Section("Capa \(index + 1)") {
+            let layer = song.layers[index]
+            Section(Song.stripNames[index]) {
                 Picker("Sonido", selection: Binding(get: {
-                    index == 0 ? model.current?.first.instrument ?? .piano : model.current?.second.instrument ?? .pad
+                    model.current?.layers[index].instrument ?? .piano
                 }, set: { instrument in
                     guard var s = model.current else { return }
-                    if index == 0 { s.first.instrument = instrument } else { s.second.instrument = instrument }
+                    var changed = s.layers[index]; changed.instrument = instrument
+                    s.setLayer(changed, at: index)
                     model.update(s, reload: true)
                 })) {
                     ForEach(Instrument.allCases) { Text($0.label).tag($0) }
                 }
                 Stepper("Nota inicial: \(layer.lowKey)", value: Binding(get: {
-                    index == 0 ? model.current?.first.lowKey ?? 0 : model.current?.second.lowKey ?? 0
+                    model.current?.layers[index].lowKey ?? 0
                 }, set: { value in
                     guard var s = model.current else { return }
-                    if index == 0 { s.first.lowKey = min(value, s.first.highKey) }
-                    else { s.second.lowKey = min(value, s.second.highKey) }
+                    var changed = s.layers[index]; changed.lowKey = min(value, changed.highKey)
+                    s.setLayer(changed, at: index)
                     model.update(s, reload: true)
                 }), in: 0...127)
                 Stepper("Nota final: \(layer.highKey)", value: Binding(get: {
-                    index == 0 ? model.current?.first.highKey ?? 127 : model.current?.second.highKey ?? 127
+                    model.current?.layers[index].highKey ?? 127
                 }, set: { value in
                     guard var s = model.current else { return }
-                    if index == 0 { s.first.highKey = max(value, s.first.lowKey) }
-                    else { s.second.highKey = max(value, s.second.lowKey) }
+                    var changed = s.layers[index]; changed.highKey = max(value, changed.lowKey)
+                    s.setLayer(changed, at: index)
                     model.update(s, reload: true)
                 }), in: 0...127)
                 Stepper("Transposición: \(layer.transpose)", value: Binding(get: {
-                    index == 0 ? model.current?.first.transpose ?? 0 : model.current?.second.transpose ?? 0
+                    model.current?.layers[index].transpose ?? 0
                 }, set: { value in
                     guard var s = model.current else { return }
-                    if index == 0 { s.first.transpose = value } else { s.second.transpose = value }
+                    var changed = s.layers[index]; changed.transpose = value
+                    s.setLayer(changed, at: index)
                     model.update(s, reload: true)
                 }), in: -24...24)
             }

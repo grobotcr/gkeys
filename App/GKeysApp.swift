@@ -44,6 +44,8 @@ final class PerformanceModel: ObservableObject {
         if let current { rig.select(current) }
         rig.setMaster(session.master)
         rig.setPadLevel(session.padVolume)
+        rig.setReverb(session.reverbAmount ?? 0.12)
+        rig.setCutoff(session.cutoffHz ?? 18_000)
         rig.setBuffer(milliseconds: session.bufferMilliseconds)
         rig.refreshRoute()
     }
@@ -94,12 +96,13 @@ final class PerformanceModel: ObservableObject {
         let old = session.songs[index]
         session.songs[index] = song
         if session.selected == song.id {
-            if reload && (old.first.instrument != song.first.instrument || old.second.instrument != song.second.instrument) {
+            if reload && zip(old.layers, song.layers).contains(where: { $0.0.instrument != $0.1.instrument }) {
                 rig.select(song)
             } else {
                 rig.updatePlayingSong(song)
-                rig.setLayer(0, volume: song.first.volume)
-                rig.setLayer(1, volume: song.second.volume)
+                for (index, layer) in song.layers.enumerated() {
+                    rig.setLayer(index, volume: layer.isMuted ? 0 : layer.volume)
+                }
             }
         }
         save()
@@ -112,6 +115,16 @@ final class PerformanceModel: ObservableObject {
     func setPadVolume(_ level: Double) {
         session.padVolume = level
         rig.setPadLevel(level)
+        save()
+    }
+    func setReverb(_ level: Double) {
+        session.reverbAmount = level
+        rig.setReverb(level)
+        save()
+    }
+    func setCutoff(_ hertz: Double) {
+        session.cutoffHz = hertz
+        rig.setCutoff(hertz)
         save()
     }
     func togglePad(_ key: Int) {
@@ -143,9 +156,12 @@ final class PerformanceModel: ObservableObject {
         switch action {
         case .master: setMaster(amount)
         case .padVolume: setPadVolume(amount)
-        case .layerOne, .layerTwo:
+        case .layerOne, .layerTwo, .layerThree, .layerFour, .layerFive, .layerSix, .layerSeven, .layerEight:
             guard var song = current else { return }
-            if action == .layerOne { song.first.volume = amount } else { song.second.volume = amount }
+            guard let index = action.layerIndex else { return }
+            var layer = song.layers[index]
+            layer.volume = amount
+            song.setLayer(layer, at: index)
             update(song)
         case .nextSong, .previousSong, .padToggle:
             if value >= 64 && !buttonHeld.contains(Int(cc)) {
