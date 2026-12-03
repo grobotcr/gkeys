@@ -400,7 +400,7 @@ struct PerformanceView: View {
     }
 }
 
-private struct MIDISheet: View {
+struct MIDISheet: View {
     @EnvironmentObject private var model: PerformanceModel
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -436,7 +436,7 @@ private struct MIDISheet: View {
     }
 }
 
-private struct AudioSheet: View {
+struct AudioSheet: View {
     @EnvironmentObject private var model: PerformanceModel
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -476,7 +476,7 @@ private struct AudioSheet: View {
     }
 }
 
-private struct SongEditor: View {
+struct SongEditor: View {
     @EnvironmentObject private var model: PerformanceModel
     @Environment(\.dismiss) private var dismiss
     var body: some View {

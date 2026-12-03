@@ -37,6 +37,7 @@ struct Song: Identifiable, Codable, Equatable {
     var first: Layer
     var second: Layer
     var extraLayers: [Layer]? = nil
+    var notes: String? = nil
     static let stripNames = ["PIANO", "PAD", "PIANO 2", "B. PAD", "SHIMMER", "H. PAD", "ARP", "LEAD"]
     static let extraDefaults: [Layer] = [
         Layer(instrument: .piano, volume: 0), Layer(instrument: .pad, volume: 0),

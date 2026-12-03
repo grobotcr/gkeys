@@ -5,7 +5,7 @@ struct GKeysApp: App {
     @StateObject private var model = PerformanceModel()
     var body: some Scene {
         WindowGroup {
-            PerformanceView()
+            StageView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
         }
