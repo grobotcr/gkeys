@@ -1,3 +1,6 @@
 build/
 escritorio/build/
 escritorio/dist/
+escritorio/JUCE
+escritorio/Builds/
+escritorio/JuceLibraryCode/

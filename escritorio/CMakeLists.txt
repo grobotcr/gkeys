@@ -38,6 +38,7 @@ target_sources(GKeys PRIVATE
   Source/Library.cpp
   Source/LibraryComponent.cpp
   Source/MainComponent.cpp
+  Source/AndroidSupport.cpp
   Source/TinySoundFont.cpp)
 target_include_directories(GKeys PRIVATE ThirdParty Source)
 target_compile_definitions(GKeys PRIVATE

@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "Dialogs.h"
+#include "AndroidSupport.h"
 
 static void drawChevron (juce::Graphics& g, juce::Rectangle<float> r, bool right)
 {
@@ -16,6 +17,12 @@ static void drawChevron (juce::Graphics& g, juce::Rectangle<float> r, bool right
 MainComponent::MainComponent()
 {
     session = gk::loadSession();
+    if (platform::isAndroid)
+    {
+        auto folder = platform::androidSoundsFolder();
+        folder.createDirectory();
+        session.libraryFolders = { folder.getFullPathName() };
+    }
 
     prev.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r) { drawChevron (g, r, false); };
     next.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r) { drawChevron (g, r, true); };
@@ -169,6 +176,11 @@ MainComponent::MainComponent()
         session.libraryFolders = folders;
         save();
         library.setFolders (folders);
+    };
+    libraryView.onRescan = [this]
+    {
+        if (platform::isAndroid) platform::androidSoundsFolder().createDirectory();
+        library.setFolders (session.libraryFolders);
     };
     libraryView.onLoad = [this] (int strip, const gk::SoundRef& ref)
     {

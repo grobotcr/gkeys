@@ -244,7 +244,7 @@ void SongList::mouseUp (const juce::MouseEvent& e)
 {
     const int row = e.getPosition().y / rowHeight;
     if (row < 0 || row >= (int) items.size()) return;
-    if (e.mods.isPopupMenu())
+    if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 550) // right-click, or long press on a touchscreen
     {
         juce::PopupMenu menu;
         menu.addItem (1, juce::String::fromUTF8 ("Editar canción y sonidos"));

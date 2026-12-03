@@ -1,4 +1,5 @@
 #include "LibraryComponent.h"
+#include "AndroidSupport.h"
 
 static const char* const categoryNames[] = { "Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas", "Otros" };
 static const char* const formatNames[] = { "Todos", "SF2", "SFZ", "WAV" };
@@ -38,8 +39,19 @@ LibraryComponent::LibraryComponent (Library& lib) : library (lib)
     back.justification = juce::Justification::centredLeft;
     back.textInset = 32;
     back.onClick = [this] { if (onClose) onClose(); };
-    addFolder.onClick = [this] { chooseFolder (false); };
-    importFile.onClick = [this] { chooseFolder (true); };
+    if (platform::isAndroid)
+    {
+        // Android: sounds live in the tablet's G-KEYS folder; no folder picker.
+        addFolder.setButtonText ("Actualizar");
+        addFolder.onClick = [this] { if (onRescan) onRescan(); repaint(); };
+        importFile.setButtonText ("Permitir archivos");
+        importFile.onClick = [] { platform::openAllFilesAccessSettings(); };
+    }
+    else
+    {
+        addFolder.onClick = [this] { chooseFolder (false); };
+        importFile.onClick = [this] { chooseFolder (true); };
+    }
     listen.decorate = [] (juce::Graphics& g, juce::Rectangle<float> r)
     {
         juce::Path p;
@@ -226,7 +238,8 @@ void LibraryComponent::chooseFolder (bool fileMode)
 void LibraryComponent::mouseUp (const juce::MouseEvent& e)
 {
     // Right-click a folder to remove it from the library.
-    if (! foldersPanel.contains (e.getPosition()) || ! e.mods.isPopupMenu()) return;
+    if (platform::isAndroid || ! foldersPanel.contains (e.getPosition())) return;
+    if (! e.mods.isPopupMenu() && e.getLengthOfMousePress() < 550) return;
     const int index = (e.getPosition().y - foldersPanel.getY() - 36) / 46;
     if (index < 0 || index >= folders.size()) return;
     juce::PopupMenu menu;
@@ -379,7 +392,17 @@ void LibraryComponent::paint (juce::Graphics& g)
     GK::label (g, "CARPETAS", foldersPanel.withHeight (36).withTrimmedLeft (14).withTrimmedTop (6));
     {
         auto f = foldersPanel.reduced (14, 0).withTrimmedTop (36);
-        if (folders.isEmpty())
+        if (platform::isAndroid)
+        {
+            g.setColour (GK::muted);
+            g.setFont (GK::font (13.0f));
+            const auto hint = platform::hasAllFilesAccess()
+                ? juce::String::fromUTF8 ("Copia tus SF2, SFZ o carpetas de WAV a la carpeta G-KEYS del almacenamiento interno del tablet y pulsa Actualizar.")
+                : juce::String::fromUTF8 ("Pulsa \"Permitir archivos\" y activa el acceso a todos los archivos para G-KEYS. Luego copia tus sonidos a la carpeta G-KEYS del tablet.");
+            g.drawFittedText (hint, f.removeFromTop (96), juce::Justification::topLeft, 6);
+            f.removeFromTop (8);
+        }
+        else if (folders.isEmpty())
         {
             g.setColour (GK::muted);
             g.setFont (GK::font (13.0f));
@@ -414,8 +437,9 @@ void LibraryComponent::paint (juce::Graphics& g)
     {
         g.setColour (GK::muted);
         g.setFont (GK::font (16.0f));
-        g.drawFittedText (all.size() <= gk::builtinCount && folders.isEmpty()
-                              ? juce::String::fromUTF8 ("Agrega una carpeta para ver aquí tus sonidos.")
+        g.drawFittedText (all.size() <= gk::builtinCount && (folders.isEmpty() || platform::isAndroid)
+                              ? (platform::isAndroid ? juce::String::fromUTF8 ("Copia tus sonidos a la carpeta G-KEYS del tablet y pulsa Actualizar.")
+                                                     : juce::String::fromUTF8 ("Agrega una carpeta para ver aquí tus sonidos."))
                               : juce::String::fromUTF8 ("No hay sonidos con este filtro."),
                           listPanel.withTrimmedTop (36).reduced (30), juce::Justification::centred, 3);
     }

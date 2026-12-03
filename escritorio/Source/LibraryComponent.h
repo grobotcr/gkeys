@@ -16,6 +16,7 @@ public:
     std::function<void (const gk::SoundRef&)> onAudition;
     std::function<void()> onClose;
     std::function<void (const juce::StringArray&)> onFoldersChanged;
+    std::function<void()> onRescan;
 
     void paint (juce::Graphics&) override;
     void resized() override;

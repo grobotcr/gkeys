@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT name="G-KEYS" projectType="guiapp" bundleIdentifier="app.gkeys.android"
+              version="0.12.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" cppLanguageStandard="17"
+              defines="JUCE_MODAL_LOOPS_PERMITTED=0">
+  <MAINGROUP id="GkMain" name="G-KEYS">
+    <GROUP id="{6C8D9E0A-1B2C-4D3E-8F40-51627384A5B6}" name="Source">
+      <FILE id="GkF001" name="Main.cpp" compile="1" resource="0" file="Source/Main.cpp"/>
+      <FILE id="GkF002" name="Model.cpp" compile="1" resource="0" file="Source/Model.cpp"/>
+      <FILE id="GkF003" name="Model.h" compile="0" resource="0" file="Source/Model.h"/>
+      <FILE id="GkF004" name="Engine.cpp" compile="1" resource="0" file="Source/Engine.cpp"/>
+      <FILE id="GkF005" name="Engine.h" compile="0" resource="0" file="Source/Engine.h"/>
+      <FILE id="GkF006" name="Widgets.cpp" compile="1" resource="0" file="Source/Widgets.cpp"/>
+      <FILE id="GkF007" name="Widgets.h" compile="0" resource="0" file="Source/Widgets.h"/>
+      <FILE id="GkF008" name="Dialogs.cpp" compile="1" resource="0" file="Source/Dialogs.cpp"/>
+      <FILE id="GkF009" name="Dialogs.h" compile="0" resource="0" file="Source/Dialogs.h"/>
+      <FILE id="GkF010" name="Sources.cpp" compile="1" resource="0" file="Source/Sources.cpp"/>
+      <FILE id="GkF011" name="Sources.h" compile="0" resource="0" file="Source/Sources.h"/>
+      <FILE id="GkF012" name="Library.cpp" compile="1" resource="0" file="Source/Library.cpp"/>
+      <FILE id="GkF013" name="Library.h" compile="0" resource="0" file="Source/Library.h"/>
+      <FILE id="GkF014" name="LibraryComponent.cpp" compile="1" resource="0"
+            file="Source/LibraryComponent.cpp"/>
+      <FILE id="GkF015" name="LibraryComponent.h" compile="0" resource="0"
+            file="Source/LibraryComponent.h"/>
+      <FILE id="GkF016" name="MainComponent.cpp" compile="1" resource="0"
+            file="Source/MainComponent.cpp"/>
+      <FILE id="GkF017" name="MainComponent.h" compile="0" resource="0" file="Source/MainComponent.h"/>
+      <FILE id="GkF018" name="TinySoundFont.cpp" compile="1" resource="0"
+            file="Source/TinySoundFont.cpp"/>
+    </GROUP>
+    <GROUP id="{7D9E0F1B-2C3D-4E5F-9061-728394A5B6C7}" name="Resources">
+      <FILE id="GkR001" name="GKeys.sf2" compile="0" resource="1" file="../App/Resources/GKeys.sf2"/>
+      <FILE id="GkIcon" name="icon.png" compile="0" resource="0" file="Assets/icon.png"/>
+    </GROUP>
+  </MAINGROUP>
+  <JUCEOPTIONS JUCE_WEB_BROWSER="0" JUCE_USE_CURL="0" JUCE_USE_ANDROID_OBOE="1"/>
+  <EXPORTFORMATS>
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="12"
+                   androidScreenOrientation="landscape" androidReadMediaAudioPermission="1"
+                   androidOtherPermissions="android.permission.MANAGE_EXTERNAL_STORAGE"
+                   smallIcon="GkIcon" bigIcon="GkIcon" androidKeyStore="${user.home}/.android/gkeys-android.keystore"
+                   androidKeyStorePass="gkeys-android" androidKeyAlias="gkeys" androidKeyAliasPass="gkeys-android"
+                   androidReadMediaImagesPermission="1" androidReadMediaVideoPermission="1">
+      <CONFIGURATIONS>
+        <CONFIGURATION isDebug="0" name="Release" optimisation="3" headerPath="../../ThirdParty&#10;../../Source"
+                       androidArchitectures="arm64-v8a armeabi-v7a x86_64"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+        <MODULEPATH id="juce_audio_basics" path="JUCE/modules"/>
+        <MODULEPATH id="juce_audio_devices" path="JUCE/modules"/>
+        <MODULEPATH id="juce_audio_formats" path="JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors" path="JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors_headless" path="JUCE/modules"/>
+        <MODULEPATH id="juce_audio_utils" path="JUCE/modules"/>
+        <MODULEPATH id="juce_core" path="JUCE/modules"/>
+        <MODULEPATH id="juce_data_structures" path="JUCE/modules"/>
+        <MODULEPATH id="juce_events" path="JUCE/modules"/>
+        <MODULEPATH id="juce_graphics" path="JUCE/modules"/>
+        <MODULEPATH id="juce_gui_basics" path="JUCE/modules"/>
+        <MODULEPATH id="juce_gui_extra" path="JUCE/modules"/>
+      </MODULEPATHS>
+    </ANDROIDSTUDIO>
+  </EXPORTFORMATS>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="0"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="0"/>
+  </MODULES>
+</JUCERPROJECT>

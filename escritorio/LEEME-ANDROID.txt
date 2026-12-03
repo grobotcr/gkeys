@@ -1,0 +1,29 @@
+G-KEYS PARA TABLET ANDROID · prueba 0.12
+
+Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
+biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
+Requiere Android 8 o más nuevo.
+
+INSTALAR
+1. Copia G-KEYS.apk al tablet (cable USB, Google Drive o correo).
+2. Ábrelo desde la app Archivos. Android pedirá permitir "Instalar apps
+   desconocidas" para esa app: actívalo y vuelve atrás.
+3. Toca Instalar. Si aparece Play Protect, elige "Instalar de todas formas".
+   (La app no está en Google Play; por eso Android lo pregunta.)
+
+SONIDOS
+1. Conecta el tablet a la PC por USB y copia tus SF2, SFZ o carpetas de WAV a la
+   carpeta G-KEYS del almacenamiento interno (G-KEYS la crea al abrirse).
+2. En G-KEYS abre la biblioteca (toca el nombre del sonido de un canal).
+3. La primera vez toca "Permitir archivos" y activa "Permitir acceso para
+   administrar todos los archivos". Android lo exige para leer SF2 y SFZ.
+4. Vuelve a G-KEYS y toca "Actualizar".
+
+AUDIO Y MIDI
+- La Focusrite y el Oxygen 61 se conectan al puerto USB-C del tablet con un hub
+  USB-C con alimentación. Android usa la interfaz de audio USB automáticamente.
+- Menú (☰) > Salida de audio para ver la salida y el tamaño del búfer.
+- Mantén presionada una canción de la lista para editarla, moverla o borrarla.
+
+ACTUALIZAR
+Instala el nuevo G-KEYS.apk encima del anterior: tus canciones se conservan.
