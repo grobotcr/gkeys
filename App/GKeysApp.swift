@@ -53,7 +53,7 @@ final class PerformanceModel: ObservableObject {
         if session.bindings == nil {
             session.bindings = session.assignments.map { MIDIBinding(kind: "cc", channel: -1, number: $0.value, action: $0.key) }
         }
-        library = SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? []))
+        library = scannedLibrary()
         forgetMissingSounds()
         applyDefaultSounds()
         rig.onEvent = { [weak self] event in self?.handleEvent(event) }
@@ -242,7 +242,28 @@ final class PerformanceModel: ObservableObject {
         if changed { save() }
     }
 
-    func rescanLibrary() { library = SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? [])) }
+    func rescanLibrary() { library = scannedLibrary() }
+    private func scannedLibrary() -> [SoundEntry] {
+        let chosen = session.soundCategories ?? [:]
+        return SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? [])).map { entry in
+            var entry = entry
+            if let category = chosen[entry.ref.key] { entry.category = category }
+            return entry
+        }
+    }
+    /// Moves a sound to another category; nil goes back to the one G-KEYS guessed.
+    func setCategory(_ ref: SoundRef, _ category: String?) {
+        var chosen = session.soundCategories ?? [:]
+        chosen[ref.key] = category
+        session.soundCategories = chosen
+        library = library.map { entry in
+            guard entry.ref.key == ref.key else { return entry }
+            var entry = entry
+            entry.category = category ?? entry.detected
+            return entry
+        }
+        save()
+    }
 
     func importSounds(_ urls: [URL]) -> (copied: Int, duplicates: Int) {
         let result = SoundLibrary.importFiles(urls, existing: library)

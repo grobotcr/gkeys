@@ -74,6 +74,17 @@ struct SoundPickerView: View {
             Button { model.shiftSoundOctave(entry.ref, by: 1) } label: { Label("Subir una octava", systemImage: "arrow.up") }
             Button { model.shiftSoundOctave(entry.ref, by: -1) } label: { Label("Bajar una octava", systemImage: "arrow.down") }
             Button { model.shiftSoundOctave(entry.ref, by: nil) } label: { Label("Octava original", systemImage: "arrow.uturn.backward") }
+            Menu {
+                Button { model.setCategory(entry.ref, nil) } label: {
+                    Label("Automática (\(entry.detected))", systemImage: entry.category == entry.detected ? "checkmark" : "sparkles")
+                }
+                Divider()
+                ForEach(SoundLibrary.categories.dropFirst(), id: \.self) { name in
+                    Button { model.setCategory(entry.ref, name) } label: {
+                        if entry.category == name { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+            } label: { Label("Mover a categoría", systemImage: "folder") }
             Button(role: .destructive) { deleting = entry } label: { Label("Eliminar de la biblioteca", systemImage: "trash") }
         }
     }

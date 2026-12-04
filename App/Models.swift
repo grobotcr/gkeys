@@ -263,6 +263,8 @@ struct Session: Codable {
     var drumVolume: Double? = nil
     var soundOctaves: [String: Int]? = nil
     var hiddenSounds: [String]? = nil
+    /// Categories chosen by hand in the library, by sound key.
+    var soundCategories: [String: String]? = nil
     var percussionChannel: Int { drumChannel ?? 9 }
 }
 

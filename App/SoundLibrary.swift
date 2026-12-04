@@ -13,7 +13,10 @@ struct SoundRef: Codable, Equatable, Hashable {
 struct SoundEntry: Identifiable, Hashable {
     var id: String { "\(ref.file)#\(ref.bank)#\(ref.program)" }
     let ref: SoundRef
-    let category: String
+    /// The category shown: chosen by hand, or the one G-KEYS guessed.
+    var category: String
+    /// The category G-KEYS guessed from the name.
+    var detected: String = ""
     let source: String
     let bytes: Int64
     let imported: Bool
@@ -130,7 +133,7 @@ enum SoundLibrary {
                     let name = list.count == 1 ? base : "\(base) · \(p.name)"
                     let category = p.bank >= 128 ? "Percusión" : category(for: name)
                     entries.append(SoundEntry(ref: SoundRef(file: file, bank: p.bank, program: p.program, name: name),
-                                              category: category, source: source, bytes: bytes, imported: imported))
+                                              category: category, detected: category, source: source, bytes: bytes, imported: imported))
                 }
             }
         }

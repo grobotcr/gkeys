@@ -32,7 +32,7 @@ private struct SlotFace: View {
             Button(action: toggle) {
                 Image(systemName: "power").font(.system(size: 13, weight: .bold))
                     .foregroundStyle(on && !empty ? Color(white: 0.07) : GK.muted)
-                    .frame(width: 30, height: 38)
+                    .frame(width: 30, height: 34)
                     .background(on && !empty ? color : GK.well)
             }
             .buttonStyle(.plain)
@@ -45,7 +45,7 @@ private struct SlotFace: View {
                         .foregroundStyle(empty ? GK.muted : GK.text)
                 }
                 .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .background(GK.raised)
                 .contentShape(Rectangle())
             }

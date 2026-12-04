@@ -58,7 +58,7 @@ struct StageView: View {
                 sidebar.frame(width: 272)
                 VStack(spacing: 8) {
                     if showingNotes { notesPanel } else { mixerPanel }
-                    keyboardPanel.frame(height: 150)
+                    keyboardPanel.frame(height: ZoneKeyboard.panelHeight(zoneCount))
                 }
             }
             .padding(8)
@@ -135,6 +135,10 @@ struct StageView: View {
         .padding(.horizontal, 12).frame(height: 68)
         .background(GK.bar)
         .overlay(alignment: .bottom) { Rectangle().fill(GK.line).frame(height: 1) }
+    }
+
+    private var zoneCount: Int {
+        model.current?.layers.filter { $0.sound != nil && !$0.isMuted }.count ?? 0
     }
 
     private var soundingKey: Int { ((model.current?.key ?? 0) + (model.current?.transposeShift ?? 0) + 120) % 12 }
@@ -466,66 +470,7 @@ struct StageView: View {
 
     // MARK: Keyboard
 
-    private var keyboardPanel: some View {
-        VStack(spacing: 6) {
-            HStack {
-                GK.label("ZONAS DEL TECLADO")
-                Spacer()
-                Text("C3 – C7").font(GK.mono(11)).foregroundStyle(GK.muted)
-            }
-            GeometryReader { geo in
-                VStack(alignment: .leading, spacing: 3) {
-                    if let song = model.current {
-                        ForEach(0..<8, id: \.self) { index in
-                            let layer = song.layers[index]
-                            if layer.volume > 0 && !layer.isMuted {
-                                let start = min(1.0, max(0.0, Double(layer.lowKey - 48) / 48.0))
-                                let end = min(1.0, max(0.0, Double(layer.highKey - 48) / 48.0))
-                                Capsule().fill(GK.strips[index])
-                                    .frame(width: max(0, geo.size.width * (end - start)), height: 5)
-                                    .offset(x: geo.size.width * start)
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(height: 13)
-            GeometryReader { geo in
-                let keyWidth = (geo.size.width + 2) / 28
-                ZStack(alignment: .topLeading) {
-                    HStack(spacing: 2) {
-                        ForEach(0..<28, id: \.self) { index in
-                            let steps = [0, 2, 4, 5, 7, 9, 11]
-                            let note = 48 + (index / 7) * 12 + steps[index % 7]
-                            Button { model.previewNote(UInt8(note)) } label: {
-                                Text(index % 7 == 0 ? "C\(3 + index / 7)" : " ")
-                                    .font(GK.font(10, .bold)).foregroundStyle(Color(white: 0.23))
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                                    .padding(.leading, 4).padding(.bottom, 4)
-                                    .background(Color(white: 0.925),
-                                                in: UnevenRoundedRectangle(bottomLeadingRadius: 4, bottomTrailingRadius: 4))
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    ForEach(0..<4, id: \.self) { octave in
-                        ForEach([0, 1, 3, 4, 5], id: \.self) { whiteIndex in
-                            let offset = [1, 3, 6, 8, 10][[0, 1, 3, 4, 5].firstIndex(of: whiteIndex) ?? 0]
-                            Button { model.previewNote(UInt8(48 + octave * 12 + offset)) } label: {
-                                UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3)
-                                    .fill(GK.ground)
-                            }
-                            .buttonStyle(.plain)
-                            .frame(width: keyWidth * 0.56, height: geo.size.height * 0.6)
-                            .offset(x: CGFloat(octave * 7 + whiteIndex + 1) * keyWidth - keyWidth * 0.28 - 1)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(GK.panel, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(GK.line))
-    }
+    private var keyboardPanel: some View { ZoneKeyboard() }
 }
 
 // MARK: - Controls
