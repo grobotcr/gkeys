@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.15
+G-KEYS PARA MAC Y WINDOWS · prueba 0.16
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -90,3 +90,8 @@ NOVEDADES 0.15
   centro para moverlo, doble clic para volver a todo el teclado.
 - Biblioteca: clic derecho sobre un sonido > "Mover a categoría" para ponerlo en
   Pianos, Pads, etc. "Automática" vuelve a la categoría que G-KEYS adivinó.
+
+NOVEDADES 0.16
+- Pad de tonalidad con transición suave: al tocar otro tono, el nuevo entra en
+  unos 1.4 segundos mientras el anterior se desvanece en unos 2.6 segundos.
+  Lo mismo al detenerlo y al cambiar la octava del sonido del pad.

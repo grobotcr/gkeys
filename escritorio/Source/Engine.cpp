@@ -78,8 +78,17 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
         std::unique_ptr<LayerSource> old;
         {
             const juce::SpinLock::ScopedLockType sl (lock);
-            auto& target = slot == 9 ? drone : slot == 10 ? drums : sources[(size_t) slot];
-            old = std::move (target);
+            if (slot == 9)
+            {
+                for (int v = 0; v < 2; ++v) { pads[(size_t) v].base = -1; pads[(size_t) v].gain = 0.0f; }
+                old = std::move (pads[0].source);
+                if (pads[1].source != nullptr) retired.push_back (std::move (pads[1].source));
+            }
+            else
+            {
+                auto& target = slot == 10 ? drums : sources[(size_t) slot];
+                old = std::move (target);
+            }
         }
         if (slot < 8) status[(size_t) slot] = {};
         if (slot == 9) padState = {};
@@ -98,14 +107,22 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
         juce::String error;
         auto source = std::make_shared<std::unique_ptr<LayerSource>> (sources::create (ref, error));
         if (*source != nullptr) (*source)->prepare (rate, block);
-        juce::MessageManager::callAsync ([this, slot, gen, source, error, stillAlive]
+        auto second = std::make_shared<std::unique_ptr<LayerSource>>();
+        if (slot == 9 && *source != nullptr)
         {
-            if (stillAlive->load()) install (slot, gen, std::move (*source), error);
+            juce::String ignored;
+            *second = sources::create (ref, ignored);
+            if (*second != nullptr) (*second)->prepare (rate, block);
+        }
+        juce::MessageManager::callAsync ([this, slot, gen, source, second, error, stillAlive]
+        {
+            if (stillAlive->load()) install (slot, gen, std::move (*source), error, std::move (*second));
         });
     });
 }
 
-void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, const juce::String& error)
+void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, const juce::String& error,
+                      std::unique_ptr<LayerSource> secondPad)
 {
     if (gen != generation[(size_t) slot]) return; // a newer request replaced this one
     if (slot == 10)
@@ -125,19 +142,22 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
         if (source != nullptr)
         {
             const juce::SpinLock::ScopedLockType sl (lock);
-            if (drone != nullptr)
+            for (int v = 0; v < 2; ++v)
             {
-                drone->allNotesOff (false);
-                retired.push_back (std::move (drone));
+                auto& voice = pads[(size_t) v];
+                if (voice.source != nullptr)
+                {
+                    voice.source->allNotesOff (false);
+                    retired.push_back (std::move (voice.source));
+                }
+                voice.base = -1;
+                voice.gain = 0.0f;
+                voice.progress = 1.0f;
             }
-            drone = std::move (source);
-            if (droneNote >= 0) // keep the pad sounding on the new sound
-            {
-                const int base = droneNote + padShift * 12;
-                drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
-                drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
-                drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
-            }
+            pads[0].source = std::move (source);
+            pads[1].source = std::move (secondPad);
+            padVoice = 0;
+            if (droneNote >= 0) startPad (0, droneNote, false); // keep the pad sounding on the new sound
         }
         if (onStatusChanged) onStatusChanged();
         return;
@@ -201,15 +221,15 @@ void Engine::setSoundShifts (std::array<int, 8> layers, int pad, int drum)
     const juce::SpinLock::ScopedLockType sl (lock);
     soundShifts = layers;
     drumShift = drum;
-    if (pad != padShift && drone != nullptr && droneNote >= 0)
-    {
-        for (int offset : { 0, 7, 12 }) drone->noteOff (juce::jlimit (0, 127, droneNote + padShift * 12 + offset));
-        const int base = droneNote + pad * 12;
-        drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
-        drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
-        drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
-    }
+    const bool changed = pad != padShift;
     padShift = pad;
+    if (changed && droneNote >= 0)
+    {
+        fadePad (padVoice, 0.0f, 2.6, true);
+        padVoice = 1 - padVoice;
+        stopPad (padVoice);
+        startPad (padVoice, droneNote, true);
+    }
 }
 
 void Engine::post (const juce::String& kind, int channel, int number, int value)
@@ -247,17 +267,50 @@ void Engine::setCutoff (double v) { cutoff = (float) juce::jlimit (500.0, 18000.
 void Engine::setDrone (int midiNote)
 {
     const juce::SpinLock::ScopedLockType sl (lock);
-    if (drone == nullptr) return;
-    if (droneNote >= 0)
-        for (int offset : { 0, 7, 12 }) drone->noteOff (juce::jlimit (0, 127, droneNote + padShift * 12 + offset));
+    if (midiNote == droneNote) return;
+    // The sounding key fades out while the new one fades in on the other voice.
+    if (droneNote >= 0) fadePad (padVoice, 0.0f, 2.6, true);
     droneNote = midiNote;
     if (droneNote >= 0)
     {
-        const int base = droneNote + padShift * 12;
-        drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
-        drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
-        drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
+        padVoice = 1 - padVoice;
+        stopPad (padVoice);
+        startPad (padVoice, droneNote, true);
     }
+}
+
+void Engine::startPad (int v, int key, bool fade)
+{
+    auto& voice = pads[(size_t) v];
+    if (voice.source == nullptr) return;
+    voice.base = key + padShift * 12;
+    voice.source->noteOn (juce::jlimit (0, 127, voice.base), 82.0f / 127.0f);
+    voice.source->noteOn (juce::jlimit (0, 127, voice.base + 7), 40.0f / 127.0f);
+    voice.source->noteOn (juce::jlimit (0, 127, voice.base + 12), 53.0f / 127.0f);
+    voice.stopWhenSilent = false;
+    if (fade) fadePad (v, 1.0f, 1.4, false);
+    else { voice.gain = voice.to = 1.0f; voice.progress = 1.0f; }
+}
+
+void Engine::stopPad (int v)
+{
+    auto& voice = pads[(size_t) v];
+    if (voice.source != nullptr && voice.base >= 0)
+        for (int offset : { 0, 7, 12 }) voice.source->noteOff (juce::jlimit (0, 127, voice.base + offset));
+    voice.base = -1;
+    voice.gain = voice.to = 0.0f;
+    voice.progress = 1.0f;
+    voice.stopWhenSilent = false;
+}
+
+void Engine::fadePad (int v, float target, double seconds, bool stopAfter)
+{
+    auto& voice = pads[(size_t) v];
+    voice.from = voice.gain;
+    voice.to = target;
+    voice.progress = 0.0f;
+    voice.step = (float) (1.0 / juce::jmax (1.0, seconds * sampleRate));
+    voice.stopWhenSilent = stopAfter;
 }
 
 void Engine::panic()
@@ -265,7 +318,13 @@ void Engine::panic()
     const juce::SpinLock::ScopedLockType sl (lock);
     for (auto& s : sources) if (s != nullptr) s->allNotesOff (true);
     for (auto& s : retired) s->allNotesOff (true);
-    if (drone != nullptr) drone->allNotesOff (true);
+    for (int v = 0; v < 2; ++v)
+    {
+        if (pads[(size_t) v].source != nullptr) pads[(size_t) v].source->allNotesOff (true);
+        pads[(size_t) v].base = -1;
+        pads[(size_t) v].gain = pads[(size_t) v].to = 0.0f;
+        pads[(size_t) v].progress = 1.0f;
+    }
     if (drums != nullptr) drums->allNotesOff (true);
     droneNote = -1;
     stopMidiEffects();
@@ -486,11 +545,12 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     blockSize = juce::jmax (512, device->getCurrentBufferSizeSamples());
     work.setSize (2, blockSize);
     droneWork.setSize (2, blockSize);
+    padWork.setSize (2, blockSize);
     layerWork.setSize (2, blockSize);
     for (auto& e : effects) e.prepare (sampleRate, blockSize);
     for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
     for (auto& s : retired) s->prepare (sampleRate, blockSize);
-    if (drone != nullptr) drone->prepare (sampleRate, blockSize);
+    for (auto& voice : pads) if (voice.source != nullptr) voice.source->prepare (sampleRate, blockSize);
     if (drums != nullptr) drums->prepare (sampleRate, blockSize);
     reverb.setSampleRate (sampleRate);
     reverb.reset();
@@ -566,7 +626,27 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
             for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
             if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);
             if (drums != nullptr) drums->renderAdd (l, r, n, drumLevel.load());
-            if (drone != nullptr) drone->renderAdd (dl, dr, n, 1.0f);
+            for (int v = 0; v < 2; ++v)
+            {
+                auto& voice = pads[(size_t) v];
+                if (voice.source == nullptr) continue;
+                padWork.clear (0, n);
+                auto* pl = padWork.getWritePointer (0);
+                auto* pr = padWork.getWritePointer (1);
+                voice.source->renderAdd (pl, pr, n, 1.0f);
+                for (int k = 0; k < n; ++k)
+                {
+                    if (voice.progress < 1.0f)
+                    {
+                        voice.progress = juce::jmin (1.0f, voice.progress + voice.step);
+                        const float curve = 0.5f - 0.5f * std::cos (voice.progress * juce::MathConstants<float>::pi);
+                        voice.gain = voice.from + (voice.to - voice.from) * curve;
+                    }
+                    dl[k] += pl[k] * voice.gain;
+                    dr[k] += pr[k] * voice.gain;
+                }
+                if (voice.stopWhenSilent && voice.progress >= 1.0f && voice.to <= 0.0f) stopPad (v);
+            }
         }
         if (appliedCutoff < 17999.0f)
         {

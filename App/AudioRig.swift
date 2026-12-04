@@ -19,7 +19,13 @@ final class AudioRig {
     private lazy var instrumentMix = AVAudioMixerNode()
     private lazy var filter = AVAudioUnitEQ(numberOfBands: 1)
     private lazy var reverb = AVAudioUnitReverb()
-    private lazy var drone = AVAudioUnitSampler()
+    /// Two pad voices so a new key fades in while the previous one fades out.
+    private lazy var drones = [AVAudioUnitSampler(), AVAudioUnitSampler()]
+    private lazy var droneGains = [AVAudioMixerNode(), AVAudioMixerNode()]
+    private var droneVoiceKey: [Int?] = [nil, nil]   // note played by each voice (key + pad shift)
+    private var droneFades: [DispatchSourceTimer?] = [nil, nil]
+    private var droneVoice = 0
+    private static let padFadeIn = 1.4, padFadeOut = 2.6
     private lazy var droneMix = AVAudioMixerNode()
     private lazy var drums = AVAudioUnitSampler()
     private lazy var drumMix = AVAudioMixerNode()
@@ -99,9 +105,14 @@ final class AudioRig {
             engine.connect(drums, to: drumMix, format: nil)
             engine.connect(drumMix, to: instrumentMix, format: nil)
             drumMix.outputVolume = 0.8
-            engine.attach(drone)
             engine.attach(droneMix)
-            engine.connect(drone, to: droneMix, format: nil)
+            for (sampler, gain) in zip(drones, droneGains) {
+                engine.attach(sampler)
+                engine.attach(gain)
+                engine.connect(sampler, to: gain, format: nil)
+                engine.connect(gain, to: droneMix, format: nil)
+                gain.outputVolume = 0
+            }
             engine.connect(droneMix, to: engine.mainMixerNode, format: nil)
             droneMix.outputVolume = Float(padLevel)
             engine.mainMixerNode.outputVolume = Float(masterVolume)
@@ -265,11 +276,13 @@ final class AudioRig {
         queue.async { [weak self] in
             guard let self else { return }
             do {
-                self.padLoaded = try self.loadSampler(self.drone, ref)
+                var loaded = false
+                for sampler in self.drones { loaded = try self.loadSampler(sampler, ref) }
+                self.padLoaded = loaded
                 if let key = self.droneKey {
-                    for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                        if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0) }
-                    }
+                    let voice = self.droneVoice
+                    self.stopVoice(voice)
+                    self.startVoice(voice, key: key, fade: false)
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar el sonido del pad: \(error.localizedDescription)") }
@@ -279,21 +292,70 @@ final class AudioRig {
 
     func setDrone(_ key: Int?) {
         queue.async { [weak self] in
-            guard let self else { return }
-            if let prior = self.droneKey {
-                // Stop every octave the pad could have used, in case its shift changed.
-                for shift in -4...4 { for offset in [0, 7, 12] { self.drone.stopNote(self.clampNote(prior + offset + shift * 12), onChannel: 0) } }
-            }
+            guard let self, key != self.droneKey else { return }
+            // The sounding key fades out while the new one fades in on the other voice.
+            if self.droneKey != nil { self.fadeOutVoice(self.droneVoice) }
             self.droneKey = key
             if let key {
-                for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                    if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0) }
-                }
+                self.droneVoice = 1 - self.droneVoice
+                self.stopVoice(self.droneVoice)
+                self.startVoice(self.droneVoice, key: key, fade: true)
             }
         }
     }
 
     private func clampNote(_ value: Int) -> UInt8 { UInt8(min(127, max(0, value))) }
+
+    // MARK: - Pad voices
+
+    private func startVoice(_ voice: Int, key: Int, fade: Bool) {
+        guard padLoaded else { return }
+        let base = key + padShift * 12
+        droneVoiceKey[voice] = base
+        for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
+            drones[voice].startNote(clampNote(base + offset), withVelocity: velocity, onChannel: 0)
+        }
+        if fade { ramp(voice, to: 1, over: Self.padFadeIn, then: nil) }
+        else { droneFades[voice]?.cancel(); droneGains[voice].outputVolume = 1 }
+    }
+
+    private func stopVoice(_ voice: Int) {
+        droneFades[voice]?.cancel()
+        droneFades[voice] = nil
+        if let base = droneVoiceKey[voice] {
+            for offset in [0, 7, 12] { drones[voice].stopNote(clampNote(base + offset), onChannel: 0) }
+        }
+        droneVoiceKey[voice] = nil
+        droneGains[voice].outputVolume = 0
+    }
+
+    private func fadeOutVoice(_ voice: Int) {
+        ramp(voice, to: 0, over: Self.padFadeOut) { [weak self] in self?.stopVoice(voice) }
+    }
+
+    /// Moves a voice's level smoothly (sine curve) on the audio queue.
+    private func ramp(_ voice: Int, to target: Float, over seconds: Double, then done: (() -> Void)?) {
+        droneFades[voice]?.cancel()
+        let gain = droneGains[voice]
+        let start = gain.outputVolume
+        let began = DispatchTime.now()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(15), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 1e9
+            let t = Float(min(1, elapsed / seconds))
+            let curve = 0.5 - 0.5 * cos(t * .pi)
+            gain.outputVolume = start + (target - start) * curve
+            if t >= 1 {
+                self.droneFades[voice]?.cancel()
+                self.droneFades[voice] = nil
+                done?()
+            }
+        }
+        droneFades[voice] = timer
+        timer.resume()
+    }
 
     // MARK: - Effects
 
@@ -424,11 +486,11 @@ final class AudioRig {
             self.soundShifts = layers
             self.drumShift = drum
             if padChanged, let key = self.droneKey {
-                for offset in [0, 7, 12] { self.drone.stopNote(self.clampNote(key + offset + self.padShift * 12), onChannel: 0) }
                 self.padShift = pad
-                for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                    if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + pad * 12), withVelocity: velocity, onChannel: 0) }
-                }
+                self.fadeOutVoice(self.droneVoice)
+                self.droneVoice = 1 - self.droneVoice
+                self.stopVoice(self.droneVoice)
+                self.startVoice(self.droneVoice, key: key, fade: true)
             } else {
                 self.padShift = pad
             }
@@ -464,9 +526,8 @@ final class AudioRig {
                 }
             }
             for channel in UInt8(0)...UInt8(15) { drums.sendController(120, withValue: 0, onChannel: channel) }
-            for offset in [0, 7, 12] {
-                if let key = droneKey { drone.stopNote(clampNote(key + offset + padShift * 12), onChannel: 0) }
-            }
+            stopVoice(0)
+            stopVoice(1)
             droneKey = nil
             stopMidiEffects()
             for layer in 0..<8 { sounding[layer] = [:] }

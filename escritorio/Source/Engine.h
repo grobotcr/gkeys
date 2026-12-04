@@ -68,7 +68,8 @@ private:
     void enableMidiInputs();
     void requestSound (int slot, const gk::SoundRef&); // slot 8 = audition, 9 = tonic pad, 10 = percussion
     void post (const juce::String& kind, int channel, int number, int value);
-    void install (int slot, int generation, std::unique_ptr<LayerSource>, const juce::String& error);
+    void install (int slot, int generation, std::unique_ptr<LayerSource>, const juce::String& error,
+                  std::unique_ptr<LayerSource> secondPad = {});
 
     static constexpr int slots = 11;
     juce::SpinLock lock;
@@ -79,7 +80,21 @@ private:
     juce::String padState;
     std::array<int, 128> noteShift {}; // shift used when each key went down
     std::vector<std::unique_ptr<LayerSource>> retired;
-    std::unique_ptr<LayerSource> drone, drums;
+    std::unique_ptr<LayerSource> drums;
+    /// Two pad voices so a new key fades in while the previous one fades out.
+    struct PadVoice
+    {
+        std::unique_ptr<LayerSource> source;
+        int base = -1;            // note played (key + pad shift), -1 when silent
+        float gain = 0.0f, from = 0.0f, to = 0.0f, progress = 1.0f, step = 0.0f;
+        bool stopWhenSilent = false;
+    };
+    std::array<PadVoice, 2> pads;
+    int padVoice = 0;
+    juce::AudioBuffer<float> padWork;
+    void startPad (int voice, int key, bool fade);
+    void stopPad (int voice);
+    void fadePad (int voice, float target, double seconds, bool stopAfter);
     std::set<int> boundNotes;
     bool learning = false;
     int keyboardChannel = -1, drumChannel = 9;
