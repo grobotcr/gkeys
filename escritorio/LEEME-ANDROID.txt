@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.13
+G-KEYS PARA TABLET ANDROID · prueba 0.14
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -55,3 +55,8 @@ NOVEDADES 0.13
 - PADS DE PERCUSIÓN: elige un SF2 de batería General MIDI, el canal de los pads
   (10 por defecto, o "Detectar canal" y toca un pad) y su volumen. Las notas de
   ese canal suenan con la batería y nunca con el piano.
+
+NOVEDADES 0.14
+- G-KEYS ya no trae sonidos de prueba. Un canal sin sonido dice "Sin sonido" y
+  no suena; tócalo para elegir uno de la biblioteca. Las canciones que usaban
+  los sonidos de prueba quedan en "Sin sonido" en esos canales.

@@ -1,7 +1,8 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.13
+G-KEYS PARA MAC Y WINDOWS · prueba 0.14
 
-Es la misma app de escenario del iPad, con el mismo diseño y el mismo banco de
-sonidos (piano cálido, piano eléctrico y pad atmosférico).
+Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
+fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
+desde la biblioteca.
 
 MAC (Apple Silicon o Intel, macOS 11 o más nuevo)
 1. Descomprime G-KEYS-Mac.zip y arrastra G-KEYS.app a Aplicaciones.
@@ -38,7 +39,7 @@ USO
   Mac: ~/Library/G-KEYS/sesion.json
   Windows: %APPDATA%\G-KEYS\sesion.json
 
-Sonidos: GKeys.sf2. Motor de sonido: TinySoundFont (licencia MIT).
+Motor de sonido: TinySoundFont (licencia MIT).
 
 OCTAVA, TRANSPOSICIÓN Y PAD
 - Arriba está OCTAVA (- / +, de -3 a +3) y TRANSPOSE. Toca TRANSPOSE y se abre
@@ -67,3 +68,8 @@ NOVEDADES 0.13
 - PADS DE PERCUSIÓN: elige un SF2 de batería General MIDI, el canal de los pads
   (10 por defecto, o "Detectar canal" y toca un pad) y su volumen. Las notas de
   ese canal suenan con la batería y nunca con el piano.
+
+NOVEDADES 0.14
+- G-KEYS ya no trae sonidos de prueba. Un canal sin sonido dice "Sin sonido" y
+  no suena; tócalo para elegir uno de la biblioteca. Las canciones que usaban
+  los sonidos de prueba quedan en "Sin sonido" en esos canales.

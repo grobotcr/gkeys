@@ -7,11 +7,12 @@
 namespace gk
 {
 /// Where a layer's sound comes from.
-/// kind: "builtin" (GKeys.sf2, preset 0-2), "sf2" (file + preset index),
+/// kind: "" (no sound: the channel is silent), "sf2" (file + preset index),
 /// "sfz" (file) or "wav" (folder of WAV/AIFF/FLAC samples).
+/// Sessions from earlier versions may say "builtin": it is read as no sound.
 struct SoundRef
 {
-    juce::String kind = "builtin";
+    juce::String kind;
     juce::String path;
     int preset = 0;
     juce::String name;
@@ -20,9 +21,7 @@ struct SoundRef
     bool operator!= (const SoundRef& o) const { return ! (*this == o); }
 };
 
-constexpr int builtinCount = 3;
-juce::String builtinName (int preset);
-SoundRef builtinSound (int preset);
+inline bool hasSound (const SoundRef& s) { return s.kind.isNotEmpty(); }
 juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
@@ -90,7 +89,7 @@ struct Session
     double reverb = 0.12;
     double cutoff = 18000.0;
     juce::StringArray libraryFolders;
-    SoundRef padSound = builtinSound (2);
+    SoundRef padSound;
     std::vector<MidiBinding> bindings;
     int keyboardChannel = -1;          // -1: every channel plays (except percussion)
     SoundRef drumSound { "", {}, 0, {} }; // kind "" = no kit chosen

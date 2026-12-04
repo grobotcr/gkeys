@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(GKeysDesktop VERSION 0.13.0 LANGUAGES C CXX)
+project(GKeysDesktop VERSION 0.14.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,16 +17,12 @@ FetchContent_MakeAvailable(JUCE)
 
 juce_add_gui_app(GKeys
   PRODUCT_NAME "G-KEYS"
-  VERSION 0.13.0
+  VERSION 0.14.0
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon.png"
   ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon.png"
   COMPANY_NAME "G-KEYS"
   BUNDLE_ID "app.gkeys.desktop"
   HARDENED_RUNTIME_ENABLED FALSE)
-
-# The same sound bank the iPad app uses.
-juce_add_binary_data(GKeysData SOURCES
-  "${CMAKE_CURRENT_SOURCE_DIR}/../App/Resources/GKeys.sf2")
 
 target_sources(GKeys PRIVATE
   Source/Main.cpp
@@ -54,7 +50,7 @@ if(WIN32)
   endif()
 endif()
 
-target_link_libraries(GKeys PRIVATE GKeysData
+target_link_libraries(GKeys PRIVATE
   juce::juce_audio_utils juce::juce_gui_extra
   juce::juce_recommended_config_flags)
 
@@ -66,6 +62,6 @@ if(GKEYS_TESTS)
     Source/Model.cpp Source/TinySoundFont.cpp)
   target_include_directories(gkeys_render_test PRIVATE ThirdParty Source)
   target_compile_definitions(gkeys_render_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-  target_link_libraries(gkeys_render_test PRIVATE GKeysData juce::juce_audio_formats juce::juce_events
+  target_link_libraries(gkeys_render_test PRIVATE juce::juce_audio_formats juce::juce_events
     juce::juce_recommended_config_flags)
 endif()

@@ -2,10 +2,6 @@
 
 Engine::Engine()
 {
-    juce::String droneError;
-    drone = sources::create (gk::builtinSound (2), droneError);
-    if (drone == nullptr) errorText = droneError;
-
     auto saved = juce::XmlDocument::parse (gk::dataFolder().getChildFile ("audio.xml"));
     auto result = deviceManager.initialise (0, 2, saved.get(), true);
     if (result.isNotEmpty()) errorText = "Audio: " + result;
@@ -76,6 +72,19 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
     if ((slot == 9 || slot == 10) && requested[(size_t) slot] == ref) return;
     requested[(size_t) slot] = ref;
     const int gen = ++generation[(size_t) slot];
+    if (ref.kind.isEmpty()) // no sound: the slot stays silent
+    {
+        std::unique_ptr<LayerSource> old;
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            auto& target = slot == 9 ? drone : slot == 10 ? drums : sources[(size_t) slot];
+            old = std::move (target);
+        }
+        if (slot < 8) status[(size_t) slot] = {};
+        if (slot == 9) padState = {};
+        if (onStatusChanged) onStatusChanged();
+        return;
+    }
     if (slot < 8) status[(size_t) slot] = "loading";
     if (slot == 9) padState = "loading";
     if (onStatusChanged) onStatusChanged();

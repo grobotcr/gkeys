@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT name="G-KEYS" projectType="guiapp" bundleIdentifier="app.gkeys.android"
-              version="0.13.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
+              version="0.14.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" cppLanguageStandard="17"
               defines="JUCE_MODAL_LOOPS_PERMITTED=0">
   <MAINGROUP id="GkMain" name="G-KEYS">
@@ -32,13 +32,12 @@
       <FILE id="GkF020" name="AndroidSupport.h" compile="0" resource="0" file="Source/AndroidSupport.h"/>
     </GROUP>
     <GROUP id="{7D9E0F1B-2C3D-4E5F-9061-728394A5B6C7}" name="Resources">
-      <FILE id="GkR001" name="GKeys.sf2" compile="0" resource="1" file="../App/Resources/GKeys.sf2"/>
       <FILE id="GkIcon" name="icon.png" compile="0" resource="0" file="Assets/icon.png"/>
     </GROUP>
   </MAINGROUP>
   <JUCEOPTIONS JUCE_WEB_BROWSER="0" JUCE_USE_CURL="0" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
-    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="13"
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="14"
                    androidScreenOrientation="landscape" androidReadMediaAudioPermission="1"
                    androidOtherPermissions="android.permission.MANAGE_EXTERNAL_STORAGE"
                    smallIcon="GkIcon" bigIcon="GkIcon" androidKeyStore="${user.home}/.android/gkeys-android.keystore"

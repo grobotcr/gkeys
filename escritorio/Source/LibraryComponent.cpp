@@ -33,7 +33,7 @@ static juce::String sizeText (juce::int64 bytes)
 
 static juce::String formatOf (const LibraryEntry& e)
 {
-    return e.ref.kind == "builtin" ? juce::String ("SF2") : gk::formatLabel (e.ref.kind);
+    return gk::formatLabel (e.ref.kind);
 }
 
 LibraryComponent::LibraryComponent (Library& lib) : library (lib)
@@ -510,7 +510,7 @@ void LibraryComponent::paint (juce::Graphics& g)
     {
         g.setColour (GK::muted);
         g.setFont (GK::font (16.0f));
-        g.drawFittedText (all.size() <= gk::builtinCount && (folders.isEmpty() || platform::isAndroid)
+        g.drawFittedText (all.empty() && (folders.isEmpty() || platform::isAndroid)
                               ? (platform::isAndroid ? juce::String::fromUTF8 ("Copia tus sonidos a la carpeta G-KEYS del tablet y pulsa Actualizar.")
                                                      : juce::String::fromUTF8 ("Agrega una carpeta para ver aquí tus sonidos."))
                               : juce::String::fromUTF8 ("No hay sonidos con este filtro."),

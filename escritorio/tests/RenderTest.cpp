@@ -41,7 +41,11 @@ int main (int argc, char** argv)
         if (! ok) ++failures;
     };
 
-    for (int i = 0; i < gk::builtinCount; ++i) check (gk::builtinSound (i), 60);
+    {
+        juce::String error;
+        if (sources::create (gk::SoundRef(), error) != nullptr) { std::cout << "FALLA un canal sin sonido creó una fuente\n"; ++failures; }
+        else std::cout << "OK    canal sin sonido en silencio\n";
+    }
 
     Library library;
     library.setFolders ({ root.getFullPathName() });
@@ -52,7 +56,7 @@ int main (int argc, char** argv)
     {
         std::cout << "  " << e.ref.kind << " | " << e.ref.name << " | " << e.category << " | " << e.source
                   << " | zonas=" << e.info.zones << " capas=" << e.info.velocityLayers << "\n";
-        if (e.ref.kind != "builtin") check (e.ref, 60);
+        check (e.ref, 60);
     }
     const bool foundAll = std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "sfz"; })
                        && std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "wav"; })

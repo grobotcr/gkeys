@@ -171,8 +171,9 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.drawText (gk::soundName (layer.sound), s.removeFromTop (18), juce::Justification::centredLeft, true);
     g.setColour (GK::muted);
     g.setFont (GK::mono (11.0f));
-    const auto format = layer.sound.kind == "builtin" ? juce::String ("G-KEYS") : gk::formatLabel (layer.sound.kind);
+    const auto format = gk::formatLabel (layer.sound.kind);
     g.drawText (loading ? juce::String::fromUTF8 ("Cargando…") : failed ? juce::String ("No disponible")
+                : ! gk::hasSound (layer.sound) ? juce::String::fromUTF8 ("Toca para elegir")
                         : format + " " + gk::midiName (layer.lowKey) + "-" + gk::midiName (layer.highKey),
                 s, juce::Justification::centredLeft, true);
     g.setColour (GK::well);

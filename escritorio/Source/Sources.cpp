@@ -1,6 +1,5 @@
 #include "Sources.h"
 #include "tsf.h"
-#include "BinaryData.h"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -17,21 +16,13 @@ std::map<juce::String, tsf*> sf2Masters; // kept for the life of the app; copies
 
 tsf* masterFor (const gk::SoundRef& ref, juce::String& error)
 {
-    const juce::String key = ref.kind == "builtin" ? juce::String ("builtin") : ref.path;
+    const juce::String key = ref.path;
     const juce::ScopedLock sl (sf2Lock);
     if (auto it = sf2Masters.find (key); it != sf2Masters.end()) return it->second;
 
-    tsf* f = nullptr;
-    if (ref.kind == "builtin")
-    {
-        f = tsf_load_memory (BinaryData::GKeys_sf2, BinaryData::GKeys_sf2Size);
-    }
-    else
-    {
-        juce::File file (ref.path);
-        if (! file.existsAsFile()) { error = juce::String::fromUTF8 ("No se encontró el archivo ") + file.getFileName(); return nullptr; }
-        f = tsf_load_filename (file.getFullPathName().toRawUTF8());
-    }
+    juce::File file (ref.path);
+    if (! file.existsAsFile()) { error = juce::String::fromUTF8 ("No se encontró el archivo ") + file.getFileName(); return nullptr; }
+    tsf* f = tsf_load_filename (file.getFullPathName().toRawUTF8());
     if (f == nullptr) { error = juce::String::fromUTF8 ("No se pudo leer el banco SF2."); return nullptr; }
     sf2Masters[key] = f;
     return f;
@@ -701,11 +692,11 @@ SoundInfo describe (const std::vector<Zone>& zones)
 
 std::unique_ptr<LayerSource> create (const gk::SoundRef& ref, juce::String& error)
 {
-    if (ref.kind == "builtin" || ref.kind == "sf2")
+    if (ref.kind.isEmpty()) return nullptr;
+    if (ref.kind == "sf2")
     {
         auto* master = masterFor (ref, error);
         if (master == nullptr) return nullptr;
-        if (ref.kind == "builtin") return std::make_unique<Sf2Source> (master, 0, ref.preset);
         return std::make_unique<Sf2Source> (master, ref.preset / 128, ref.preset % 128);
     }
 

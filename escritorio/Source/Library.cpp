@@ -64,15 +64,6 @@ void Library::run()
     };
 
     std::vector<LibraryEntry> result;
-    for (int i = 0; i < gk::builtinCount; ++i)
-    {
-        LibraryEntry e;
-        e.ref = gk::builtinSound (i);
-        e.category = i == 0 ? "Pianos" : i == 1 ? "Keys" : "Pads";
-        e.source = "Sonidos de G-KEYS";
-        e.note = "Incluido con G-KEYS.";
-        result.push_back (e);
-    }
 
     int visited = 0;
     for (auto& rootPath : roots)
@@ -166,8 +157,7 @@ void Library::run()
     result.erase (std::remove_if (result.begin(), result.end(),
                                   [&hidden] (const LibraryEntry& e) { return hidden.contains (gk::soundKey (e.ref)); }),
                   result.end());
-    const auto builtins = std::count_if (result.begin(), result.end(), [] (const LibraryEntry& e) { return e.ref.kind == "builtin"; });
-    std::stable_sort (result.begin() + builtins, result.end(),
+    std::stable_sort (result.begin(), result.end(),
                       [] (const LibraryEntry& a, const LibraryEntry& b) { return a.ref.name.compareNatural (b.ref.name) < 0; });
     {
         const juce::ScopedLock sl (lock);
