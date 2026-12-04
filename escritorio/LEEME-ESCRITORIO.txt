@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.14
+G-KEYS PARA MAC Y WINDOWS · prueba 0.15
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -73,3 +73,20 @@ NOVEDADES 0.14
 - G-KEYS ya no trae sonidos de prueba. Un canal sin sonido dice "Sin sonido" y
   no suena; tócalo para elegir uno de la biblioteca. Las canciones que usaban
   los sonidos de prueba quedan en "Sin sonido" en esos canales.
+
+NOVEDADES 0.15
+- Efectos por canal: cada canal tiene una casilla MIDI y tres de audio.
+  Toca el nombre de la casilla para elegir el efecto (y su MEZCLA); el botón de
+  encendido a la izquierda lo apaga sin perderlo.
+  MIDI: Octava arriba, Octava abajo, Acorde fácil (una tecla toca el acorde del
+  tono de la canción) y Arpegiador (al tempo, en semicorcheas).
+  Audio: Chorus, Delay (corchea con puntillo al tempo), Reverb Sala,
+  Reverb Espacial, Shimmer y Bitcrusher. Se guardan por canción.
+- TEMPO: arriba, junto a TRANSPOSE. Ajusta con -5/-1/+1/+5 o toca TAP al ritmo.
+- La reverb por canal (REV) de la versión anterior pasó a ser "Reverb Sala" en
+  la casilla Audio 01.
+- Zonas del teclado: el teclado muestra las 61 teclas (C2 a C7) y una barra por
+  canal con sonido. Arrastra las puntas para cambiar el rango, arrastra el
+  centro para moverlo, doble clic para volver a todo el teclado.
+- Biblioteca: clic derecho sobre un sonido > "Mover a categoría" para ponerlo en
+  Pianos, Pads, etc. "Automática" vuelve a la categoría que G-KEYS adivinó.
