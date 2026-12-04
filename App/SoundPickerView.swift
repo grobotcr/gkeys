@@ -49,21 +49,90 @@ struct SoundPickerView: View {
         }
     }
 
+    @ViewBuilder
+    private func row(_ entry: SoundEntry) -> some View {
+        let selected = entry.ref == current
+        let octave = model.soundOctave(entry.ref)
+        HStack(spacing: 12) {
+            Button {
+                model.setSound(entry.ref, at: target.id)
+                dismiss()
+            } label: {
+                rowLabel(entry, selected: selected)
+            }
+            .buttonStyle(.plain)
+            Text(octaveText(octave))
+                .font(GK.mono(12, .bold)).foregroundStyle(octave == 0 ? GK.muted : GK.warn)
+                .frame(width: 60)
+            octaveButtons(entry)
+        }
+        .listRowBackground(selected ? GK.raised : GK.panel)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { deleting = entry } label: { Label("Eliminar", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button { model.shiftSoundOctave(entry.ref, by: 1) } label: { Label("Subir una octava", systemImage: "arrow.up") }
+            Button { model.shiftSoundOctave(entry.ref, by: -1) } label: { Label("Bajar una octava", systemImage: "arrow.down") }
+            Button { model.shiftSoundOctave(entry.ref, by: nil) } label: { Label("Octava original", systemImage: "arrow.uturn.backward") }
+            Button(role: .destructive) { deleting = entry } label: { Label("Eliminar de la biblioteca", systemImage: "trash") }
+        }
+    }
+
+    private var deleteTitle: String {
+        guard let deleting else { return "" }
+        return "¿Eliminar «\(deleting.ref.file)» de la biblioteca?"
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else { return }
+        let outcome = model.importSounds(urls)
+        var text = outcome.copied == 1 ? "Se importó 1 archivo." : "Se importaron \(outcome.copied) archivos."
+        if outcome.duplicates == 1 { text += " 1 ya estaba en la biblioteca." }
+        if outcome.duplicates > 1 { text += " \(outcome.duplicates) ya estaban en la biblioteca." }
+        message = text
+    }
+
+    private func octaveText(_ octave: Int) -> String {
+        octave == 0 ? "OCT 0" : octave > 0 ? "OCT +\(octave)" : "OCT \(octave)"
+    }
+
+    private func rowLabel(_ entry: SoundEntry, selected: Bool) -> some View {
+        let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
+        let weight: Font.Weight = selected ? .bold : .regular
+        let check: Color = selected ? target.color : Color(white: 0.35)
+        return HStack(spacing: 12) {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(check)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.ref.name).font(GK.font(17, weight)).foregroundStyle(GK.text)
+                Text(entry.source).font(GK.mono(11)).foregroundStyle(GK.muted)
+            }
+            Spacer()
+            Text(entry.category).font(GK.font(14)).foregroundStyle(Color(white: 0.74))
+                .frame(width: 80, alignment: .leading)
+            Text(size).font(GK.mono(12)).foregroundStyle(GK.muted).frame(width: 76, alignment: .trailing)
+        }
+        .padding(.vertical, 6).contentShape(Rectangle())
+    }
+
+    private var categoryBar: some View {
+        HStack(spacing: 6) {
+            ForEach(SoundLibrary.categories, id: \.self) { name in
+                Button { category = name } label: {
+                    Text(name).font(GK.font(14, .bold))
+                        .foregroundStyle(category == name ? GK.onAccent : Color(white: 0.74))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(category == name ? GK.accent : GK.raised, in: Capsule())
+                }.buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    ForEach(SoundLibrary.categories, id: \.self) { name in
-                        Button { category = name } label: {
-                            Text(name).font(GK.font(14, .bold))
-                                .foregroundStyle(category == name ? GK.onAccent : Color(white: 0.74))
-                                .padding(.horizontal, 14).frame(height: 36)
-                                .background(category == name ? GK.accent : GK.raised, in: Capsule())
-                        }.buttonStyle(.plain)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
+                categoryBar
 
                 if model.library.isEmpty {
                     VStack(spacing: 10) {
@@ -73,44 +142,7 @@ struct SoundPickerView: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(visible) { entry in
-                        HStack(spacing: 12) {
-                            Button {
-                                model.setSound(entry.ref, at: target.id)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: entry.ref == current ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(entry.ref == current ? target.color : Color(white: 0.35))
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(entry.ref.name).font(GK.font(17, entry.ref == current ? .bold : .regular))
-                                            .foregroundStyle(GK.text)
-                                        Text(entry.source).font(GK.mono(11)).foregroundStyle(GK.muted)
-                                    }
-                                    Spacer()
-                                    Text(entry.category).font(GK.font(14)).foregroundStyle(Color(white: 0.74))
-                                        .frame(width: 80, alignment: .leading)
-                                    Text(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))
-                                        .font(GK.mono(12)).foregroundStyle(GK.muted).frame(width: 76, alignment: .trailing)
-                                }
-                                .padding(.vertical, 6).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            let octave = model.soundOctave(entry.ref)
-                            Text(octave == 0 ? "OCT 0" : octave > 0 ? "OCT +\(octave)" : "OCT \(octave)")
-                                .font(GK.mono(12, .bold)).foregroundStyle(octave == 0 ? GK.muted : GK.warn)
-                                .frame(width: 60)
-                            octaveButtons(entry)
-                        }
-                        .listRowBackground(entry.ref == current ? GK.raised : GK.panel)
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { deleting = entry } label: { Label("Eliminar", systemImage: "trash") }
-                        }
-                        .contextMenu {
-                            Button { model.shiftSoundOctave(entry.ref, by: 1) } label: { Label("Subir una octava", systemImage: "arrow.up") }
-                            Button { model.shiftSoundOctave(entry.ref, by: -1) } label: { Label("Bajar una octava", systemImage: "arrow.down") }
-                            Button { model.shiftSoundOctave(entry.ref, by: nil) } label: { Label("Octava original", systemImage: "arrow.uturn.backward") }
-                            Button(role: .destructive) { deleting = entry } label: { Label("Eliminar de la biblioteca", systemImage: "trash") }
-                        }
+                        row(entry)
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
                     .searchable(text: $query, prompt: "Buscar sonido")
@@ -127,20 +159,11 @@ struct SoundPickerView: View {
             }
             .fileImporter(isPresented: $importing,
                           allowedContentTypes: [UTType(filenameExtension: "sf2") ?? .data, .data],
-                          allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result {
-                    let result = model.importSounds(urls)
-                    var text = result.copied == 1 ? "Se importó 1 archivo." : "Se importaron \(result.copied) archivos."
-                    if result.duplicates > 0 {
-                        text += result.duplicates == 1 ? " 1 ya estaba en la biblioteca." : " \(result.duplicates) ya estaban en la biblioteca."
-                    }
-                    message = text
-                }
-            }
+                          allowsMultipleSelection: true) { result in handleImport(result) }
             .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("Aceptar") { message = nil }
             }
-            .confirmationDialog(deleting.map { "¿Eliminar «\($0.ref.file)» de la biblioteca?" } ?? "",
+            .confirmationDialog(deleteTitle,
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible) {
                 Button("Eliminar", role: .destructive) {
