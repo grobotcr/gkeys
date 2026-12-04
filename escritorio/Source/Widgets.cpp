@@ -153,8 +153,8 @@ void ChannelStrip::resized()
     r.removeFromTop (6);
     for (auto& area : effectAreas)
     {
-        area = r.removeFromTop (38).reduced (6, 0);
-        r.removeFromTop (4);
+        area = r.removeFromTop (34).reduced (6, 0);
+        r.removeFromTop (3);
     }
     toggle.setBounds (r.removeFromBottom (52).reduced (6, 0).withTrimmedBottom (8));
     valueArea = r.removeFromBottom (32);
@@ -358,71 +358,249 @@ void KeyboardView::setSong (const gk::Song* song)
         for (int i = 0; i < 8; ++i)
         {
             auto& l = song->layers[(size_t) i];
-            if (l.volume > 0.0 && ! l.muted) zones.push_back ({ i, { l.lowKey, l.highKey } });
+            if (gk::hasSound (l.sound) && ! l.muted)
+                zones.push_back ({ i, l.lowKey, l.highKey, gk::soundName (l.sound) });
         }
+    if (dragZone >= (int) zones.size()) dragZone = -1;
     repaint();
+}
+
+float KeyboardView::rowHeight() const
+{
+    return zones.size() <= 4 ? 24.0f : juce::jmax (17.0f, 104.0f / (float) zones.size());
+}
+
+int KeyboardView::preferredHeight() const
+{
+    return (int) std::ceil ((float) zones.size() * (rowHeight() + 3.0f)) + 6 + 88;
 }
 
 juce::Rectangle<float> KeyboardView::keysArea() const
 {
-    return getLocalBounds().toFloat().withTrimmedTop ((float) juce::jmax (14, (int) zones.size() * 8) + 6.0f);
+    auto b = getLocalBounds().toFloat().reduced (10.0f, 0.0f);
+    return b.withTrimmedTop ((float) zones.size() * (rowHeight() + 3.0f) + 6.0f);
+}
+
+juce::Rectangle<float> KeyboardView::barArea (size_t row) const
+{
+    // Channel 1 sits closest to the keys.
+    const auto k = keysArea();
+    const float h = rowHeight();
+    const float y = k.getY() - 6.0f - (float) (row + 1) * (h + 3.0f) + 3.0f;
+    const auto& z = zones[row];
+    const float left = noteLeft (juce::jmax (z.low, lowestNote));
+    const float right = noteRight (juce::jmin (z.high, highestNote));
+    return { left, y, juce::jmax (h, right - left), h };
+}
+
+static bool isWhite (int note) { const int pc = note % 12; return pc == 0 || pc == 2 || pc == 4 || pc == 5 || pc == 7 || pc == 9 || pc == 11; }
+static int whiteIndex (int note)
+{
+    int index = 0;
+    for (int n = KeyboardView::lowestNote; n < note; ++n) if (isWhite (n)) ++index;
+    return index;
+}
+
+float KeyboardView::noteLeft (int note) const
+{
+    const auto k = keysArea();
+    const float w = k.getWidth() / 36.0f;
+    if (note <= lowestNote) return k.getX();
+    if (isWhite (note)) return k.getX() + (float) whiteIndex (note) * w;
+    return k.getX() + (float) whiteIndex (note) * w - w * 0.3f;
+}
+
+float KeyboardView::noteRight (int note) const
+{
+    const auto k = keysArea();
+    const float w = k.getWidth() / 36.0f;
+    if (note >= highestNote) return k.getRight();
+    if (isWhite (note)) return k.getX() + (float) (whiteIndex (note) + 1) * w;
+    return k.getX() + (float) whiteIndex (note) * w + w * 0.3f;
+}
+
+int KeyboardView::noteNear (float x) const
+{
+    int best = lowestNote;
+    float distance = 1.0e9f;
+    for (int n = lowestNote; n <= highestNote; ++n)
+    {
+        const float centre = 0.5f * (noteLeft (n) + noteRight (n));
+        if (std::abs (centre - x) < distance) { distance = std::abs (centre - x); best = n; }
+    }
+    return best;
+}
+
+int KeyboardView::zoneAt (juce::Point<float> p, int& part) const
+{
+    for (size_t row = 0; row < zones.size(); ++row)
+    {
+        const auto bar = barArea (row);
+        if (p.y < bar.getY() - 1.0f || p.y > bar.getBottom() + 1.0f) continue;
+        if (std::abs (p.x - bar.getX()) <= 12.0f) { part = 0; return (int) row; }
+        if (std::abs (p.x - bar.getRight()) <= 12.0f) { part = 2; return (int) row; }
+        if (bar.contains (p)) { part = 1; return (int) row; }
+    }
+    return -1;
 }
 
 void KeyboardView::paint (juce::Graphics& g)
 {
-    auto b = getLocalBounds().toFloat();
-    float y = 0.0f;
-    for (auto& z : zones)
-    {
-        const float start = juce::jlimit (0.0f, 1.0f, (float) (z.second.first - 48) / 48.0f);
-        const float end = juce::jlimit (0.0f, 1.0f, (float) (z.second.second - 48) / 48.0f);
-        g.setColour (GK::strips[z.first]);
-        g.fillRoundedRectangle (b.getX() + b.getWidth() * start, y, juce::jmax (0.0f, b.getWidth() * (end - start)), 5.0f, 2.5f);
-        y += 8.0f;
-    }
-
     auto k = keysArea();
-    const float w = (k.getWidth() + 2.0f) / 28.0f;
-    for (int i = 0; i < 28; ++i)
+    const float w = k.getWidth() / 36.0f;
+
+    // Keys first, then the range of the channel being dragged is shaded on them.
+    for (int i = 0; i < 36; ++i)
     {
-        auto key = juce::Rectangle<float> (k.getX() + (float) i * w, k.getY(), w - 2.0f, k.getHeight());
+        auto key = juce::Rectangle<float> (k.getX() + (float) i * w, k.getY(), w - 1.5f, k.getHeight());
         g.setColour (juce::Colour (0xffececec));
-        g.fillRoundedRectangle (key, 4.0f);
-        g.fillRect (key.withHeight (6.0f));
+        g.fillRoundedRectangle (key, 3.0f);
+        g.fillRect (key.withHeight (5.0f));
         if (i % 7 == 0)
         {
             g.setColour (juce::Colour (0xff3a3a3a));
-            g.setFont (GK::font (10.0f, true));
-            g.drawText ("C" + juce::String (3 + i / 7), key.reduced (4.0f, 4.0f), juce::Justification::bottomLeft);
+            g.setFont (GK::font (9.5f, true));
+            g.drawText ("C" + juce::String (2 + i / 7), key.reduced (2.0f, 4.0f), juce::Justification::centredBottom);
         }
     }
+    if (dragZone >= 0)
+    {
+        const auto& z = zones[(size_t) dragZone];
+        const float left = noteLeft (juce::jmax (z.low, lowestNote)), right = noteRight (juce::jmin (z.high, highestNote));
+        g.setColour (GK::strips[z.layer].withAlpha (0.35f));
+        g.fillRect (juce::Rectangle<float> (left, k.getY(), right - left, k.getHeight()));
+    }
     g.setColour (GK::ground);
-    for (int octave = 0; octave < 4; ++octave)
-        for (int j = 0; j < 5; ++j)
+    for (int n = lowestNote; n <= highestNote; ++n)
+        if (! isWhite (n))
+            g.fillRoundedRectangle (noteLeft (n), k.getY(), noteRight (n) - noteLeft (n), k.getHeight() * 0.6f, 2.5f);
+
+    for (size_t row = 0; row < zones.size(); ++row)
+    {
+        const auto& z = zones[row];
+        const auto bar = barArea (row);
+        const auto colour = GK::strips[z.layer];
+        g.setColour (colour.withAlpha (dragZone >= 0 && dragZone != (int) row ? 0.55f : 1.0f));
+        g.fillRoundedRectangle (bar, bar.getHeight() * 0.5f);
+        // End handles.
+        for (float x : { bar.getX() + bar.getHeight() * 0.5f, bar.getRight() - bar.getHeight() * 0.5f })
         {
-            const float x = k.getX() + (float) (octave * 7 + blackAfter[j] + 1) * w - w * 0.28f - 1.0f;
-            g.fillRoundedRectangle (x, k.getY(), w * 0.56f, k.getHeight() * 0.6f, 3.0f);
+            const float radius = bar.getHeight() * 0.32f;
+            g.setColour (juce::Colour (0xff1a1a1a));
+            g.fillEllipse (x - radius, bar.getCentreY() - radius, radius * 2.0f, radius * 2.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.drawEllipse (x - radius, bar.getCentreY() - radius, radius * 2.0f, radius * 2.0f, 1.6f);
         }
+        // Range and sound name in the middle.
+        const float fontSize = juce::jmin (12.0f, bar.getHeight() * 0.58f);
+        g.setFont (GK::font (fontSize, true));
+        const auto lowText = gk::midiName (z.low), highText = gk::midiName (z.high);
+        const auto chipWidth = [&] (const juce::String& t) { return juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 10.0f; };
+        const float nameWidth = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), z.name);
+        const float inner = bar.getWidth() - bar.getHeight() * 2.2f;
+        const bool showName = inner > chipWidth (lowText) + chipWidth (highText) + nameWidth + 16.0f;
+        const float total = chipWidth (lowText) + chipWidth (highText) + 8.0f + (showName ? nameWidth + 16.0f : 0.0f);
+        if (inner < chipWidth (lowText) + chipWidth (highText) + 8.0f) continue;
+        float x = bar.getCentreX() - total * 0.5f;
+        auto chip = [&] (const juce::String& t)
+        {
+            const auto r = juce::Rectangle<float> (x, bar.getY() + 3.0f, chipWidth (t), bar.getHeight() - 6.0f);
+            g.setColour (juce::Colour (0xff1c1c1c));
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (juce::Colours::white);
+            g.drawText (t, r, juce::Justification::centred, false);
+            x += r.getWidth();
+        };
+        chip (lowText);
+        x += showName ? 8.0f : 8.0f;
+        if (showName)
+        {
+            g.setColour (juce::Colour (0xff121212));
+            g.drawText (z.name, juce::Rectangle<float> (x, bar.getY(), nameWidth, bar.getHeight()), juce::Justification::centred, false);
+            x += nameWidth + 8.0f;
+        }
+        chip (highText);
+    }
 }
 
 int KeyboardView::noteAt (juce::Point<float> p) const
 {
     auto k = keysArea();
     if (! k.contains (p)) return -1;
-    const float w = (k.getWidth() + 2.0f) / 28.0f;
     if (p.y < k.getY() + k.getHeight() * 0.6f)
-        for (int octave = 0; octave < 4; ++octave)
-            for (int j = 0; j < 5; ++j)
-            {
-                const float x = k.getX() + (float) (octave * 7 + blackAfter[j] + 1) * w - w * 0.28f - 1.0f;
-                if (p.x >= x && p.x <= x + w * 0.56f) return 48 + octave * 12 + blackSteps[j];
-            }
-    const int i = juce::jlimit (0, 27, (int) ((p.x - k.getX()) / w));
-    return 48 + (i / 7) * 12 + whiteSteps[i % 7];
+        for (int n = lowestNote; n <= highestNote; ++n)
+            if (! isWhite (n) && p.x >= noteLeft (n) && p.x <= noteRight (n)) return n;
+    for (int n = lowestNote; n <= highestNote; ++n)
+        if (isWhite (n) && p.x >= noteLeft (n) && p.x < noteRight (n)) return n;
+    return -1;
+}
+
+void KeyboardView::mouseMove (const juce::MouseEvent& e)
+{
+    int part = 1;
+    const int zone = zoneAt (e.position, part);
+    setMouseCursor (zone < 0 ? juce::MouseCursor::NormalCursor
+                             : part == 1 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
 }
 
 void KeyboardView::mouseDown (const juce::MouseEvent& e)
 {
+    dragZone = zoneAt (e.position, dragPart);
+    if (dragZone >= 0)
+    {
+        const auto& z = zones[(size_t) dragZone];
+        dragStartNote = noteNear (e.position.x);
+        startLow = z.low;
+        startHigh = z.high;
+        repaint();
+        return;
+    }
     const int note = noteAt (e.position);
     if (note >= 0 && onNote) onNote (note);
+}
+
+void KeyboardView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragZone < 0) return;
+    auto& z = zones[(size_t) dragZone];
+    const int note = noteNear (e.position.x);
+    int low = z.low, high = z.high;
+    if (dragPart == 0) low = juce::jmin (note, high);
+    else if (dragPart == 2) high = juce::jmax (note, low);
+    else
+    {
+        // Moving the whole range keeps its width.
+        const int width = startHigh - startLow;
+        const int shift = note - dragStartNote;
+        low = juce::jlimit (0, 127 - width, startLow + shift);
+        high = low + width;
+    }
+    // An end dragged to the edge of the keyboard covers everything past it.
+    if (dragPart == 0 && low <= lowestNote) low = 0;
+    if (dragPart == 2 && high >= highestNote) high = 127;
+    if (low != z.low || high != z.high)
+    {
+        z.low = low;
+        z.high = high;
+        repaint();
+        if (onZone) onZone (z.layer, low, high);
+    }
+}
+
+void KeyboardView::mouseUp (const juce::MouseEvent&)
+{
+    dragZone = -1;
+    repaint();
+}
+
+void KeyboardView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    int part = 1;
+    const int zone = zoneAt (e.position, part);
+    if (zone < 0) return;
+    auto& z = zones[(size_t) zone];
+    z.low = 0;
+    z.high = 127;
+    repaint();
+    if (onZone) onZone (z.layer, 0, 127);
 }

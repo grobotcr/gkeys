@@ -325,6 +325,8 @@ Session loadSession()
     s.drumVolume = juce::jlimit (0.0, 1.0, (double) root.getProperty ("drumVolume", 0.8));
     if (auto* obj = root.getProperty ("soundOctaves", {}).getDynamicObject())
         for (auto& p : obj->getProperties()) s.soundOctaves[p.name.toString()] = (int) p.value;
+    if (auto* categories = root.getProperty ("soundCategories", {}).getDynamicObject())
+        for (auto& p : categories->getProperties()) s.soundCategories[p.name.toString()] = p.value.toString();
     if (auto* hidden = root.getProperty ("hiddenSounds", {}).getArray())
         for (auto& h : *hidden) s.hiddenSounds.addIfNotAlreadyThere (h.toString());
     s.master = juce::jlimit (0.0, 1.0, (double) root.getProperty ("master", 0.8));
@@ -395,6 +397,9 @@ bool saveSession (const Session& s)
     juce::Array<juce::var> hidden;
     for (auto& h : s.hiddenSounds) hidden.add (h);
     root->setProperty ("hiddenSounds", hidden);
+    auto* categories = new juce::DynamicObject();
+    for (auto& [k, v] : s.soundCategories) categories->setProperty (k, v);
+    root->setProperty ("soundCategories", juce::var (categories));
     root->setProperty ("master", s.master);
     root->setProperty ("padVolume", s.padVolume);
     root->setProperty ("reverb", s.reverb);

@@ -114,16 +114,35 @@ private:
 };
 
 /// Four-octave keyboard (C3–C7) with the active layer zones above it.
+/// The keyboard (C2-C7, 61 keys) with one bar per channel in use. Drag a bar's
+/// ends to change that channel's range, drag its middle to move it, double-click
+/// it to cover the whole keyboard again.
 class KeyboardView : public juce::Component
 {
 public:
+    static constexpr int lowestNote = 36, highestNote = 96;
     std::function<void (int note)> onNote;
+    std::function<void (int layer, int low, int high)> onZone;
     void setSong (const gk::Song* song);
+    /// Height that fits the bars of every channel in use plus the keys.
+    int preferredHeight() const;
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
 
 private:
+    struct Zone { int layer, low, high; juce::String name; };
     juce::Rectangle<float> keysArea() const;
+    juce::Rectangle<float> barArea (size_t row) const;
+    float rowHeight() const;
+    float noteLeft (int note) const;
+    float noteRight (int note) const;
+    int noteNear (float x) const;
     int noteAt (juce::Point<float>) const;
-    std::vector<std::pair<int, std::pair<int, int>>> zones; // strip index, low, high
+    int zoneAt (juce::Point<float>, int& part) const; // part: 0 low end, 1 middle, 2 high end
+    std::vector<Zone> zones;
+    int dragZone = -1, dragPart = 1, dragStartNote = 0, startLow = 0, startHigh = 0;
 };

@@ -191,6 +191,10 @@ MainComponent::MainComponent()
     addAndMakeVisible (songViewport);
 
     keyboard.onNote = [this] (int note) { engine.previewNote (note); };
+    keyboard.onZone = [this] (int layer, int low, int high)
+    {
+        editLayer (layer, [low, high] (gk::Layer& l) { l.lowKey = low; l.highKey = high; });
+    };
     addAndMakeVisible (keyboard);
 
     notes.setMultiLine (true);
@@ -235,6 +239,17 @@ MainComponent::MainComponent()
         else session.soundOctaves[key] = value;
         save();
         pushShifts();
+    };
+    libraryView.categoryFor = [this] (const gk::SoundRef& ref)
+    {
+        auto it = session.soundCategories.find (gk::soundKey (ref));
+        return it != session.soundCategories.end() ? it->second : juce::String();
+    };
+    libraryView.onSetCategory = [this] (const gk::SoundRef& ref, const juce::String& name)
+    {
+        if (name.isEmpty()) session.soundCategories.erase (gk::soundKey (ref));
+        else session.soundCategories[gk::soundKey (ref)] = name;
+        save();
     };
     libraryView.onHide = [this] (const gk::SoundRef& ref)
     {
@@ -404,7 +419,11 @@ void MainComponent::refresh()
         b->ink = active ? GK::onAccent : (songKey ? GK::accent : GK::text);
         b->repaint();
     }
-    keyboard.setSong (song);
+    {
+        const int before = keyboard.preferredHeight();
+        keyboard.setSong (song);
+        if (keyboard.preferredHeight() != before) resized();
+    }
     {
         const auto state = engine.padStatus();
         padSoundButton.setButtonText (state == "loading" ? juce::String::fromUTF8 ("Cargando…")
@@ -941,8 +960,8 @@ void MainComponent::resized()
         padLevel.setBounds (p.removeFromTop (44).withTrimmedLeft (50).withTrimmedRight (34));
     }
 
-    keyboardPanel = body.removeFromBottom (150);
-    keyboard.setBounds (keyboardPanel.reduced (12, 10).withTrimmedTop (20));
+    keyboardPanel = body.removeFromBottom (keyboard.preferredHeight() + 46);
+    keyboard.setBounds (keyboardPanel.reduced (2, 10).withTrimmedTop (24));
     body.removeFromBottom (8);
     mixerPanel = body;
     notesPanel = body;
@@ -1102,5 +1121,6 @@ void MainComponent::paint (juce::Graphics& g)
     GK::label (g, "ZONAS DEL TECLADO", keyboardPanel.reduced (12, 10).withHeight (16));
     g.setColour (GK::muted);
     g.setFont (GK::mono (11.0f));
-    g.drawText (juce::String::fromUTF8 ("C3 – C7"), keyboardPanel.reduced (12, 10).withHeight (16), juce::Justification::centredRight);
+    g.drawText (juce::String::fromUTF8 ("Arrastra las puntas de cada barra · doble clic: todo el teclado"),
+                keyboardPanel.reduced (12, 10).withHeight (16), juce::Justification::centredRight);
 }

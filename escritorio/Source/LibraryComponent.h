@@ -20,6 +20,8 @@ public:
     std::function<int (const gk::SoundRef&)> octaveFor;               // per-sound octave correction
     std::function<void (const gk::SoundRef&, int delta)> onShiftOctave; // delta 0 = back to original
     std::function<void (const gk::SoundRef&)> onHide;                 // remove from the library
+    std::function<juce::String (const gk::SoundRef&)> categoryFor;    // chosen by hand, or empty
+    std::function<void (const gk::SoundRef&, const juce::String&)> onSetCategory; // "" = automatic
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -40,6 +42,7 @@ private:
 
     Library& library;
     std::vector<LibraryEntry> all;
+    std::map<juce::String, juce::String> detected; // sound key → category G-KEYS guessed
     std::vector<int> visible;
     juce::StringArray folders;
     int strip = 0;
@@ -48,7 +51,7 @@ private:
 
     FlatButton back { juce::String::fromUTF8 ("Escenario") }, addFolder { "+ Agregar carpeta" },
                importFile { juce::String::fromUTF8 ("Importar archivo…") }, listen { "Escuchar" }, load,
-               octaveDown { "-" }, octaveUp { "+" }, hideButton { juce::String::fromUTF8 ("Opciones del sonido…") };
+               octaveDown { "-" }, octaveUp { "+" }, hideButton { juce::String::fromUTF8 ("Categoría, quitar y más…") };
     juce::TextEditor search;
     juce::OwnedArray<FlatButton> categoryButtons, formatButtons, stripButtons;
     juce::ListBox list { "sonidos", this };

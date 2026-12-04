@@ -154,6 +154,13 @@ void LibraryComponent::setFolders (const juce::StringArray& f)
 void LibraryComponent::refreshEntries()
 {
     all = library.entries();
+    detected.clear();
+    for (auto& e : all)
+    {
+        detected[gk::soundKey (e.ref)] = e.category;
+        if (categoryFor)
+            if (auto chosen = categoryFor (e.ref); chosen.isNotEmpty()) e.category = chosen;
+    }
     applyFilter();
 }
 
@@ -237,6 +244,16 @@ void LibraryComponent::showSoundMenu (const LibraryEntry& entry)
     menu.addItem (2, "Bajar una octava");
     menu.addItem (3, "Octava original");
     menu.addSeparator();
+    juce::PopupMenu categories;
+    const auto key = gk::soundKey (entry.ref);
+    const auto guessed = detected.count (key) > 0 ? detected[key] : entry.category;
+    const bool manual = categoryFor && categoryFor (entry.ref).isNotEmpty();
+    categories.addItem (100, juce::String::fromUTF8 ("Automática (") + guessed + ")", true, ! manual);
+    categories.addSeparator();
+    for (int i = 1; i < categoryNames().size(); ++i)
+        categories.addItem (100 + i, categoryNames()[i], true, manual && entry.category == categoryNames()[i]);
+    menu.addSubMenu (juce::String::fromUTF8 ("Mover a categoría"), categories);
+    menu.addSeparator();
     menu.addItem (4, "Quitar de la biblioteca");
     auto ref = entry.ref;
     juce::Component::SafePointer<LibraryComponent> safe (this);
@@ -244,6 +261,11 @@ void LibraryComponent::showSoundMenu (const LibraryEntry& entry)
     {
         if (safe == nullptr) return;
         if (r >= 1 && r <= 3 && safe->onShiftOctave) safe->onShiftOctave (ref, r == 1 ? 1 : r == 2 ? -1 : 0);
+        if (r >= 100 && r < 100 + categoryNames().size() && safe->onSetCategory)
+        {
+            safe->onSetCategory (ref, r == 100 ? juce::String() : categoryNames()[r - 100]);
+            safe->refreshEntries();
+        }
         if (r == 4)
         {
             const auto text = juce::String::fromUTF8 ("Se quitará de la lista; el archivo no se borra de tu disco. "

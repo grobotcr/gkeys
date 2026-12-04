@@ -126,6 +126,7 @@ struct Session
     double drumVolume = 0.8;
     std::map<juce::String, int> soundOctaves;
     juce::StringArray hiddenSounds;    // sound keys removed from the library
+    std::map<juce::String, juce::String> soundCategories; // categories chosen by hand
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);
