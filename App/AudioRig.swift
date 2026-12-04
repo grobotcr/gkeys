@@ -24,22 +24,10 @@ final class AudioRig {
     private lazy var drums = AVAudioUnitSampler()
     private lazy var drumMix = AVAudioMixerNode()
     private let queue = DispatchQueue(label: "app.gkeys.audio", qos: .userInteractive)
-    private let soundbank = AudioRig.findSoundbank()
+    /// Which channels have a sound loaded; channels without one stay silent.
+    private var hasSound = [[Bool]](repeating: [Bool](repeating: false, count: 8), count: 2)
+    private var padLoaded = false
 
-    /// Finds GKeys.sf2 in the app bundle (Xcode) or in a nested resource
-    /// bundle (Swift Playgrounds / Swift package builds).
-    private static func findSoundbank() -> URL? {
-        if let url = Bundle.main.url(forResource: "GKeys", withExtension: "sf2") { return url }
-        for bundle in Bundle.allBundles + Bundle.allFrameworks {
-            if let url = bundle.url(forResource: "GKeys", withExtension: "sf2") { return url }
-        }
-        let items = (try? FileManager.default.contentsOfDirectory(
-            at: Bundle.main.bundleURL, includingPropertiesForKeys: nil)) ?? []
-        for item in items where item.pathExtension == "bundle" {
-            if let url = Bundle(url: item)?.url(forResource: "GKeys", withExtension: "sf2") { return url }
-        }
-        return nil
-    }
     private var currentBank = 0
     private var song: Song?
     private var droneKey: Int?
@@ -104,9 +92,6 @@ final class AudioRig {
             engine.attach(droneMix)
             engine.connect(drone, to: droneMix, format: nil)
             engine.connect(droneMix, to: engine.mainMixerNode, format: nil)
-            if let soundbank {
-                try drone.loadSoundBankInstrument(at: soundbank, program: 2, bankMSB: 0x79, bankLSB: 0)
-            }
             droneMix.outputVolume = Float(padLevel)
             engine.mainMixerNode.outputVolume = Float(masterVolume)
             try engine.start()
@@ -188,15 +173,11 @@ final class AudioRig {
 
     private func load(_ newSong: Song) {
         guard !fading else { pendingSong = newSong; return }
-        guard soundbank != nil else {
-            DispatchQueue.main.async { [weak self] in self?.onError?("No se encontró el banco de sonidos.") }
-            return
-        }
         let next = 1 - currentBank
         let layers = newSong.layers
         do {
             for index in 0..<8 {
-                try loadSampler(banks[next][index], layers[index].sound, fallbackProgram: UInt8(layers[index].instrument.rawValue))
+                hasSound[next][index] = try loadSampler(banks[next][index], layers[index].sound)
                 banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
@@ -269,10 +250,10 @@ final class AudioRig {
         queue.async { [weak self] in
             guard let self else { return }
             do {
-                try self.loadSampler(self.drone, ref, fallbackProgram: 2)
+                self.padLoaded = try self.loadSampler(self.drone, ref)
                 if let key = self.droneKey {
                     for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                        self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0)
+                        if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0) }
                     }
                 }
             } catch {
@@ -291,7 +272,7 @@ final class AudioRig {
             self.droneKey = key
             if let key {
                 for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                    self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0)
+                    if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0) }
                 }
             }
         }
@@ -299,16 +280,18 @@ final class AudioRig {
 
     private func clampNote(_ value: Int) -> UInt8 { UInt8(min(127, max(0, value))) }
 
-    private func loadSampler(_ sampler: AVAudioUnitSampler, _ ref: SoundRef?, fallbackProgram: UInt8) throws {
+    /// Loads a sound; returns false when the channel has no sound (it then stays silent).
+    @discardableResult
+    private func loadSampler(_ sampler: AVAudioUnitSampler, _ ref: SoundRef?) throws -> Bool {
         if let ref, let url = SoundLibrary.url(for: ref) {
             // SF2 percussion kits live in bank 128.
             let percussion = ref.bank >= 128
             try sampler.loadSoundBankInstrument(at: url, program: UInt8(clamping: ref.program),
                                                 bankMSB: percussion ? 0x78 : 0x79,
                                                 bankLSB: percussion ? 0 : UInt8(clamping: ref.bank))
-        } else if let soundbank {
-            try sampler.loadSoundBankInstrument(at: soundbank, program: fallbackProgram, bankMSB: 0x79, bankLSB: 0)
+            return true
         }
+        return false
     }
 
     /// Which notes are taken by MIDI assignments, and how channels are used.
@@ -332,7 +315,7 @@ final class AudioRig {
                 for offset in [0, 7, 12] { self.drone.stopNote(self.clampNote(key + offset + self.padShift * 12), onChannel: 0) }
                 self.padShift = pad
                 for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                    self.drone.startNote(self.clampNote(key + offset + pad * 12), withVelocity: velocity, onChannel: 0)
+                    if self.padLoaded { self.drone.startNote(self.clampNote(key + offset + pad * 12), withVelocity: velocity, onChannel: 0) }
                 }
             } else {
                 self.padShift = pad
@@ -345,8 +328,7 @@ final class AudioRig {
             guard let self else { return }
             guard let ref else { self.drumsLoaded = false; return }
             do {
-                try self.loadSampler(self.drums, ref, fallbackProgram: 0)
-                self.drumsLoaded = true
+                self.drumsLoaded = try self.loadSampler(self.drums, ref)
             } catch {
                 self.drumsLoaded = false
                 DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar la percusión: \(error.localizedDescription)") }
@@ -421,7 +403,7 @@ final class AudioRig {
                     where !layer.isMuted && layer.volume > 0 && note >= layer.lowKey && note <= layer.highKey {
                     let played = note + song.noteShift + layer.transpose + soundShifts[i] * 12
                     if (0...127).contains(played) {
-                        banks[currentBank][i].startNote(UInt8(played), withVelocity: b, onChannel: channel)
+                        if hasSound[currentBank][i] { banks[currentBank][i].startNote(UInt8(played), withVelocity: b, onChannel: channel) }
                     }
                 }
                 noteCount += 1

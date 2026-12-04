@@ -30,7 +30,7 @@ struct Layer: Codable, Equatable {
     var isMuted: Bool { muted == true }
     /// A preset from one of the user's SF2 files; nil means the built-in instrument.
     var sound: SoundRef? = nil
-    var soundName: String { sound?.name ?? instrument.label }
+    var soundName: String { sound?.name ?? "Sin sonido" }
 }
 
 struct Song: Identifiable, Codable, Equatable {

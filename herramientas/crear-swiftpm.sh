@@ -11,14 +11,21 @@ OUT="build/G-KEYS.swiftpm"
 VERSION=$(sed -n 's#.*<key>CFBundleShortVersionString</key><string>\(.*\)</string>.*#\1#p' App/Resources/Info.plist)
 BUILD=$(sed -n 's#.*<key>CFBundleVersion</key><string>\(.*\)</string>.*#\1#p' App/Resources/Info.plist)
 
-rm -rf build && mkdir -p "$OUT/Resources"
+# El paquete no incluye sonidos de fábrica: solo los SF2 de la carpeta indicada.
+rm -rf build && mkdir -p "$OUT"
 cp App/*.swift "$OUT/"
-cp App/Resources/GKeys.sf2 "$OUT/Resources/"
 cp -R App/Resources/Assets.xcassets "$OUT/"
+RESOURCES=""
 if [ -n "$SONIDOS" ]; then
   mkdir -p "$OUT/Resources/Sonidos"
   find "$SONIDOS" -maxdepth 1 -iname '*.sf2' -exec cp {} "$OUT/Resources/Sonidos/" \;
   echo "Sonidos incluidos: $(ls "$OUT/Resources/Sonidos" | wc -l)"
+  RESOURCES='
+            resources: [
+                .process("Resources")
+            ]'
+else
+  echo "Sin sonidos incluidos"
 fi
 
 cat > "$OUT/Package.swift" <<EOF
@@ -55,10 +62,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AppModule",
-            path: ".",
-            resources: [
-                .process("Resources")
-            ]
+            path: "."${RESOURCES:+,}${RESOURCES}
         )
     ]
 )

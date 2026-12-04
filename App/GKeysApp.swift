@@ -54,6 +54,7 @@ final class PerformanceModel: ObservableObject {
             session.bindings = session.assignments.map { MIDIBinding(kind: "cc", channel: -1, number: $0.value, action: $0.key) }
         }
         library = SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? []))
+        forgetMissingSounds()
         applyDefaultSounds()
         rig.onEvent = { [weak self] event in self?.handleEvent(event) }
         rig.onNotes = { [weak self] count in self?.activeNotes = count }
@@ -192,6 +193,23 @@ final class PerformanceModel: ObservableObject {
     // MARK: Sounds
 
     /// Replaces the built-in test sounds with the user's own SF2 sounds, by category.
+    /// Sounds whose file is no longer on the iPad (for example sounds that
+    /// earlier versions included) are cleared so the channel shows "Sin sonido".
+    private func forgetMissingSounds() {
+        func exists(_ ref: SoundRef?) -> Bool { ref.map { SoundLibrary.url(for: $0) != nil } ?? true }
+        var changed = false
+        for s in session.songs.indices {
+            for i in 0..<8 where !exists(session.songs[s].layers[i].sound) {
+                var layer = session.songs[s].layers[i]
+                layer.sound = nil
+                session.songs[s].setLayer(layer, at: i)
+                changed = true
+            }
+        }
+        if !exists(session.padSound) { session.padSound = nil; changed = true }
+        if !exists(session.drumSound) { session.drumSound = nil; changed = true }
+        if changed { save() }
+    }
     private func applyDefaultSounds() {
         guard !library.isEmpty else { return }
         func pick(_ category: String, _ n: Int) -> SoundRef? {

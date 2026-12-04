@@ -171,7 +171,7 @@ struct PerformanceView: View {
                 Spacer()
                 Image(systemName: layer.instrument.symbol).foregroundStyle(Palette.mint)
             }
-            Text(layer.instrument.label).font(.system(size: 17, weight: .semibold, design: .rounded)).lineLimit(1)
+            Text(layer.soundName).font(.system(size: 17, weight: .semibold, design: .rounded)).lineLimit(1)
             Rectangle().fill(Palette.mint.opacity(0.35)).frame(height: 2)
             VStack(alignment: .leading, spacing: 6) {
                 Label("MIDI · \(layer.lowKey)–\(layer.highKey)", systemImage: "pianokeys")
@@ -246,7 +246,7 @@ struct PerformanceView: View {
                     }
                 }
             } label: {
-                Text(layer.instrument.label).font(.system(size: 9)).lineLimit(1)
+                Text(layer.soundName).font(.system(size: 9)).lineLimit(1)
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity)
             }

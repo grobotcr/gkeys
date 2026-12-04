@@ -303,7 +303,7 @@ struct StageView: View {
             }
             Button { pickerTarget = SoundTarget(id: 8) } label: {
                 HStack {
-                    Text(model.session.padSound?.name ?? "Pad atmosférico").font(GK.font(14, .bold)).lineLimit(1)
+                    Text(model.session.padSound?.name ?? "Sin sonido").font(GK.font(14, .bold)).lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(GK.muted)
                 }
