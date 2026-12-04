@@ -69,7 +69,8 @@ struct StageView: View {
         .sheet(isPresented: $showingAudio) { AudioSheet().environmentObject(model) }
         .sheet(isPresented: $showingEditor) { SongEditor().environmentObject(model) }
         .sheet(item: $pickerTarget) { target in SoundPickerView(target: target).environmentObject(model) }
-        .alert("Revisa el audio", isPresented: Binding(get: { model.error != nil },
+        .overlay(alignment: .bottom) { SaveProblemBanner() }
+        .alert("Aviso", isPresented: Binding(get: { model.error != nil },
                                                      set: { if !$0 { model.error = nil } })) {
             Button("Aceptar") { model.error = nil }
         } message: { Text(model.error ?? "") }
@@ -600,6 +601,25 @@ struct VFader: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 value = min(1, max(0, 1 - Double(drag.location.y / geo.size.height)))
             })
+        }
+    }
+}
+
+struct SaveProblemBanner: View {
+    @EnvironmentObject private var model: PerformanceModel
+    var body: some View {
+        if let message = model.saveProblem {
+            HStack(spacing: 10) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                Text(message).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Reintentar") { model.saveNow() }.font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(.black)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Color.orange, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 16).padding(.bottom, 12)
+            .allowsHitTesting(true)
         }
     }
 }

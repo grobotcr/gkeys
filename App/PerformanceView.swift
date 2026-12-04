@@ -44,7 +44,8 @@ struct PerformanceView: View {
         .sheet(isPresented: $showingMIDI) { MIDISheet().environmentObject(model) }
         .sheet(isPresented: $showingAudio) { AudioSheet().environmentObject(model) }
         .sheet(isPresented: $showingEditor) { SongEditor().environmentObject(model) }
-        .alert("Revisa el audio", isPresented: Binding(get: { model.error != nil },
+        .overlay(alignment: .bottom) { SaveProblemBanner() }
+        .alert("Aviso", isPresented: Binding(get: { model.error != nil },
                                                      set: { if !$0 { model.error = nil } })) {
             Button("Aceptar") { model.error = nil }
         } message: { Text(model.error ?? "") }

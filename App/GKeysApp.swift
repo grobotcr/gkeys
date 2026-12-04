@@ -3,11 +3,15 @@ import SwiftUI
 @main
 struct GKeysApp: App {
     @StateObject private var model = PerformanceModel()
+    @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             StageView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.saveNow() }
         }
     }
 }
@@ -25,6 +29,9 @@ final class PerformanceModel: ObservableObject {
     @Published var padKey: Int? = nil
     @Published var learning: MIDIAction? = nil
     @Published var error: String? = nil
+    /// Shown as a banner (never as an alert) so typing is not interrupted.
+    @Published var saveProblem: String? = nil
+    private var pendingSave: Task<Void, Never>? = nil
     @Published var audioRoute: AudioRouteInfo? = nil
     @Published var library: [SoundEntry] = []
     /// Separate object so the stage does not redraw on every note.
@@ -75,10 +82,30 @@ final class PerformanceModel: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("performance.json")
     }
-    func save() {
+    func save() { saveNow() }
+    func saveNow() {
+        pendingSave?.cancel(); pendingSave = nil
         guard let data = try? JSONEncoder().encode(session) else { return }
-        do { try data.write(to: Self.storageURL, options: .atomic) }
-        catch { self.error = "No se pudo guardar la lista: \(error.localizedDescription)" }
+        do {
+            try data.write(to: Self.storageURL, options: .atomic)
+            if saveProblem != nil { saveProblem = nil }
+        } catch {
+            let ns = error as NSError
+            let full = ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError
+            let message = full
+                ? "El iPad no tiene espacio: tus cambios no se están guardando. Libera espacio en Ajustes > General > Almacenamiento del iPad."
+                : "No se pudieron guardar los cambios: \(error.localizedDescription)"
+            if saveProblem != message { saveProblem = message }
+        }
+    }
+    /// Groups quick edits (typing a name or notes) into one write.
+    func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
     }
     var current: Song? { session.songs.first { $0.id == session.selected } }
     var currentIndex: Int? { session.songs.firstIndex { $0.id == session.selected } }
@@ -127,7 +154,7 @@ final class PerformanceModel: ObservableObject {
                 }
             }
         }
-        save()
+        scheduleSave()
     }
     func setMaster(_ level: Double) {
         session.master = level
