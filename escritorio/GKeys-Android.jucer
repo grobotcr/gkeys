@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT name="G-KEYS" projectType="guiapp" bundleIdentifier="app.gkeys.android"
-              version="0.14.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
+              version="0.15.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" cppLanguageStandard="17"
               defines="JUCE_MODAL_LOOPS_PERMITTED=0">
   <MAINGROUP id="GkMain" name="G-KEYS">
@@ -16,6 +16,8 @@
       <FILE id="GkF008" name="Dialogs.cpp" compile="1" resource="0" file="Source/Dialogs.cpp"/>
       <FILE id="GkF009" name="Dialogs.h" compile="0" resource="0" file="Source/Dialogs.h"/>
       <FILE id="GkF010" name="Sources.cpp" compile="1" resource="0" file="Source/Sources.cpp"/>
+      <FILE id="GkF021" name="Effects.cpp" compile="1" resource="0" file="Source/Effects.cpp"/>
+      <FILE id="GkF022" name="Effects.h" compile="0" resource="0" file="Source/Effects.h"/>
       <FILE id="GkF011" name="Sources.h" compile="0" resource="0" file="Source/Sources.h"/>
       <FILE id="GkF012" name="Library.cpp" compile="1" resource="0" file="Source/Library.cpp"/>
       <FILE id="GkF013" name="Library.h" compile="0" resource="0" file="Source/Library.h"/>
@@ -37,7 +39,7 @@
   </MAINGROUP>
   <JUCEOPTIONS JUCE_WEB_BROWSER="0" JUCE_USE_CURL="0" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
-    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="14"
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="15"
                    androidScreenOrientation="landscape" androidReadMediaAudioPermission="1"
                    androidOtherPermissions="android.permission.MANAGE_EXTERNAL_STORAGE"
                    smallIcon="GkIcon" bigIcon="GkIcon" androidKeyStore="${user.home}/.android/gkeys-android.keystore"

@@ -8,6 +8,7 @@
 #include <set>
 #include "Model.h"
 #include "Sources.h"
+#include "Effects.h"
 
 /// Audio + MIDI engine. Each of the eight layers plays its own source (SF2,
 /// SFZ or a sample folder); the tonic pad is separate. Then low-pass, reverb
@@ -98,6 +99,26 @@ private:
     float appliedCutoff = -1.0f, appliedReverb = -1.0f;
     juce::Reverb reverb;
     juce::IIRFilter lowL, lowR;
-    juce::AudioBuffer<float> work, droneWork, insertWork;
-    std::array<juce::Reverb, 8> insertReverbs;
+    juce::AudioBuffer<float> work, droneWork, layerWork;
+    std::array<ChannelEffects, 8> effects;
+
+    // MIDI effects (all guarded by lock).
+    struct Arpeggio
+    {
+        std::array<int, 16> held {};  // notes held, in press order
+        int count = 0;
+        std::array<int, 128> fromInput; // input key → held note, -1 if none
+        int playing = -1, step = 0;
+        float velocity = 0.7f;
+        double untilNext = 0.0;       // samples to the next step
+        Arpeggio() { fromInput.fill (-1); }
+    };
+    std::array<Arpeggio, 8> arps;
+    std::array<std::array<std::array<int, 3>, 128>, 8> soundingNotes {};
+    std::array<std::array<int, 128>, 8> soundingCount {};
+    int expand (int played, int note, int effect, std::array<int, 3>& out) const;
+    void arpPress (int layer, int note, int played, float velocity);
+    void arpRelease (int layer, int note);
+    void arpAdvance (int samples);
+    void stopMidiEffects();
 };

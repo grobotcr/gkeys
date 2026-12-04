@@ -75,8 +75,11 @@ public:
     void setLayer (const gk::Layer&, const juce::String& status);
     std::function<void()> onEdit;
     std::function<void()> onChooseSound;
-    std::function<void (double)> onVolume, onReverb;
+    std::function<void (double)> onVolume;
     std::function<void()> onToggle;
+    /// Effect slots: 0 is the MIDI effect, 1-3 the audio effects.
+    std::function<void (int slot)> onToggleEffect;
+    std::function<void (int slot, juce::Rectangle<int> screenArea)> onOpenEffect;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -88,8 +91,9 @@ private:
     juce::String status;
     Fader fader { true };
     FlatButton toggle;
-    juce::Slider insertReverb;
     juce::Rectangle<int> headerArea, soundArea, valueArea;
+    std::array<juce::Rectangle<int>, 4> effectAreas;
+    void paintEffect (juce::Graphics&, int slot);
 };
 
 /// Setlist rows: number, title and key; right-click for more.

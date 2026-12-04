@@ -1,0 +1,200 @@
+#include "Effects.h"
+#include <cmath>
+
+void DelayBuffer::prepare (int maxSamples)
+{
+    left.assign ((size_t) juce::jmax (4, maxSamples), 0.0f);
+    right.assign (left.size(), 0.0f);
+    write = 0;
+}
+
+void DelayBuffer::clear()
+{
+    std::fill (left.begin(), left.end(), 0.0f);
+    std::fill (right.begin(), right.end(), 0.0f);
+}
+
+void DelayBuffer::push (float l, float r)
+{
+    left[(size_t) write] = l;
+    right[(size_t) write] = r;
+    write = (write + 1) % (int) left.size();
+}
+
+float DelayBuffer::read (const std::vector<float>& buffer, float delay) const
+{
+    const int count = (int) buffer.size();
+    delay = juce::jlimit (1.0f, (float) (count - 2), delay);
+    float position = (float) write - delay;
+    while (position < 0.0f) position += (float) count;
+    const int a = (int) position % count;
+    const int b = (a + 1) % count;
+    const float t = position - std::floor (position);
+    return buffer[(size_t) a] + (buffer[(size_t) b] - buffer[(size_t) a]) * t;
+}
+
+void ChannelEffects::prepare (double sampleRate, int blockSize)
+{
+    rate = sampleRate;
+    wetL.assign ((size_t) blockSize, 0.0f);
+    wetR.assign ((size_t) blockSize, 0.0f);
+    for (auto& s : slots)
+    {
+        s.chorus.prepare ((int) (sampleRate * 0.05));
+        s.delay.prepare ((int) (sampleRate * 2.1));
+        s.pitch.prepare ((int) (sampleRate * 0.1));
+        s.shimmerL.assign ((size_t) blockSize, 0.0f);
+        s.shimmerR.assign ((size_t) blockSize, 0.0f);
+        s.reverb.setSampleRate (sampleRate);
+        reset (s, s.lastType);
+    }
+}
+
+bool ChannelEffects::active (const std::array<gk::EffectSlot, 3>& wanted) const
+{
+    for (size_t i = 0; i < 3; ++i)
+        if ((wanted[i].type != gk::fxNone && wanted[i].on) || slots[i].lastType != gk::fxNone) return true;
+    return false;
+}
+
+void ChannelEffects::reset (Slot& s, int type)
+{
+    s.lastType = type;
+    s.chorus.clear();
+    s.delay.clear();
+    s.pitch.clear();
+    s.reverb.reset();
+    s.feedbackL = s.feedbackR = 0.0f;
+    std::fill (s.shimmerL.begin(), s.shimmerL.end(), 0.0f);
+    std::fill (s.shimmerR.begin(), s.shimmerR.end(), 0.0f);
+    s.holdL = s.holdR = 0.0f;
+    s.holdCount = 0;
+    juce::Reverb::Parameters p;
+    p.dryLevel = 0.0f;
+    p.width = 1.0f;
+    if (type == gk::fxHall) { p.roomSize = 0.82f; p.damping = 0.45f; }
+    else if (type == gk::fxSpace) { p.roomSize = 0.96f; p.damping = 0.22f; }
+    else { p.roomSize = 0.93f; p.damping = 0.3f; } // shimmer
+    p.wetLevel = type == gk::fxShimmer ? 0.3f : 0.5f;
+    s.reverb.setParameters (p);
+}
+
+void ChannelEffects::process (float* l, float* r, int n, const std::array<gk::EffectSlot, 3>& wanted, int bpm)
+{
+    n = juce::jmin (n, (int) wetL.size());
+    for (size_t i = 0; i < 3; ++i)
+    {
+        auto& s = slots[i];
+        const auto& slot = wanted[i];
+        const int type = slot.on ? slot.type : gk::fxNone;
+        if (type != s.lastType) reset (s, type);
+        const float mix = (float) juce::jlimit (0.0, 1.0, slot.mix);
+        switch (type)
+        {
+            case gk::fxChorus: chorus (s, l, r, n, mix); break;
+            case gk::fxDelay: delay (s, l, r, n, mix, bpm); break;
+            case gk::fxHall:
+            case gk::fxSpace: reverb (s, l, r, n, mix); break;
+            case gk::fxShimmer: shimmer (s, l, r, n, mix); break;
+            case gk::fxBitcrusher: crush (s, l, r, n, mix); break;
+            default: break;
+        }
+    }
+}
+
+void ChannelEffects::chorus (Slot& s, float* l, float* r, int n, float mix)
+{
+    // Two voices swept slowly around 12 ms, one per side.
+    const float base = (float) rate * 0.012f, depth = (float) rate * 0.004f;
+    const float step = juce::MathConstants<float>::twoPi * 0.7f / (float) rate;
+    for (int i = 0; i < n; ++i)
+    {
+        s.chorus.push (l[i], r[i]);
+        const float a = s.chorus.readL (base + depth * std::sin (s.lfo));
+        const float b = s.chorus.readR (base + depth * std::sin (s.lfo + 1.9f));
+        s.lfo += step;
+        if (s.lfo > juce::MathConstants<float>::twoPi) s.lfo -= juce::MathConstants<float>::twoPi;
+        l[i] += a * mix;
+        r[i] += b * mix;
+    }
+}
+
+void ChannelEffects::delay (Slot& s, float* l, float* r, int n, float mix, int bpm)
+{
+    // A dotted eighth at the song's tempo, with softened repeats.
+    const float time = juce::jmin ((float) s.delay.size() - 4.0f,
+                                   (float) (rate * 60.0 / juce::jlimit (40, 220, bpm) * 0.75));
+    for (int i = 0; i < n; ++i)
+    {
+        const float echoL = s.delay.readL (time), echoR = s.delay.readR (time);
+        s.feedbackL += 0.35f * (echoL - s.feedbackL);
+        s.feedbackR += 0.35f * (echoR - s.feedbackR);
+        // Ping-pong: each side feeds the other.
+        s.delay.push (l[i] + s.feedbackR * 0.38f, r[i] + s.feedbackL * 0.38f);
+        l[i] += echoL * mix;
+        r[i] += echoR * mix;
+    }
+}
+
+void ChannelEffects::reverb (Slot& s, float* l, float* r, int n, float mix)
+{
+    std::copy (l, l + n, wetL.begin());
+    std::copy (r, r + n, wetR.begin());
+    s.reverb.processStereo (wetL.data(), wetR.data(), n);
+    for (int i = 0; i < n; ++i)
+    {
+        l[i] += wetL[(size_t) i] * mix * 1.2f;
+        r[i] += wetR[(size_t) i] * mix * 1.2f;
+    }
+}
+
+void ChannelEffects::shimmer (Slot& s, float* l, float* r, int n, float mix)
+{
+    // An octave up (two crossfaded read heads) fed into a long reverb, with some of
+    // the reverb going back into the octave so the shimmer builds.
+    const float window = (float) rate * 0.06f;
+    const float step = 1.0f / window;
+    for (int i = 0; i < n; ++i)
+    {
+        s.pitch.push (l[i] + s.shimmerL[(size_t) i] * 0.3f, r[i] + s.shimmerR[(size_t) i] * 0.3f);
+        float outL = 0.0f, outR = 0.0f;
+        for (float offset : { 0.0f, 0.5f })
+        {
+            float phase = s.pitchPhase + offset;
+            if (phase >= 1.0f) phase -= 1.0f;
+            const float delayTime = (1.0f - phase) * window + 2.0f;
+            const float gain = std::sin (juce::MathConstants<float>::pi * phase);
+            outL += s.pitch.readL (delayTime) * gain;
+            outR += s.pitch.readR (delayTime) * gain;
+        }
+        s.pitchPhase += step;
+        if (s.pitchPhase >= 1.0f) s.pitchPhase -= 1.0f;
+        wetL[(size_t) i] = outL * 0.6f + l[i] * 0.4f;
+        wetR[(size_t) i] = outR * 0.6f + r[i] * 0.4f;
+    }
+    s.reverb.processStereo (wetL.data(), wetR.data(), n);
+    for (int i = 0; i < n; ++i)
+    {
+        s.shimmerL[(size_t) i] = wetL[(size_t) i];
+        s.shimmerR[(size_t) i] = wetR[(size_t) i];
+        l[i] += wetL[(size_t) i] * mix * 1.6f;
+        r[i] += wetR[(size_t) i] * mix * 1.6f;
+    }
+}
+
+void ChannelEffects::crush (Slot& s, float* l, float* r, int n, float mix)
+{
+    const int hold = juce::jmax (1, (int) (rate / 8000.0));
+    const float steps = 32.0f; // about 6 bits
+    for (int i = 0; i < n; ++i)
+    {
+        if (s.holdCount-- <= 0)
+        {
+            s.holdL = std::round (l[i] * steps) / steps;
+            s.holdR = std::round (r[i] * steps) / steps;
+            s.holdCount = hold - 1;
+        }
+        l[i] += (s.holdL - l[i]) * mix;
+        r[i] += (s.holdR - r[i]) * mix;
+    }
+}

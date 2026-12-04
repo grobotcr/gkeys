@@ -3,6 +3,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_events/juce_events.h>
 #include "Sources.h"
+#include "Effects.h"
+#include <cmath>
 #include "Library.h"
 #include <algorithm>
 #include <iostream>
@@ -62,6 +64,36 @@ int main (int argc, char** argv)
                        && std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "wav"; })
                        && std::any_of (entries.begin(), entries.end(), [] (auto& e) { return e.ref.kind == "sf2"; });
     if (! foundAll) { std::cout << "FALLA no se encontraron los tres formatos\n"; ++failures; }
+
+    // Every channel effect must stay finite and keep the sound audible.
+    for (int type = 1; type < gk::effectTypeCount; ++type)
+    {
+        ChannelEffects fx;
+        fx.prepare (48000.0, 512);
+        std::array<gk::EffectSlot, 3> slots;
+        slots[0] = { type, true, 0.8 };
+        std::vector<float> l (512), r (512);
+        float peak = 0.0f;
+        bool finite = true;
+        for (int block = 0; block < 400; ++block)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const float t = (float) (block * 512 + i) / 48000.0f;
+                const float v = block < 100 ? 0.4f * std::sin (6.2831853f * 220.0f * t) : 0.0f;
+                l[(size_t) i] = r[(size_t) i] = v;
+            }
+            fx.process (l.data(), r.data(), 512, slots, 90);
+            for (int i = 0; i < 512; ++i)
+            {
+                finite = finite && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i]);
+                peak = juce::jmax (peak, std::abs (l[(size_t) i]));
+            }
+        }
+        const bool ok = finite && peak > 0.05f && peak < 4.0f;
+        std::cout << (ok ? "OK    " : "FALLA ") << "efecto " << gk::effectLabel (type) << " pico=" << peak << "\n";
+        if (! ok) ++failures;
+    }
 
     std::cout << "nota c#4=" << sources::parseNoteName ("c#4") << " Db3=" << sources::parseNoteName ("Db3")
               << " A0=" << sources::parseNoteName ("A0") << " bb2=" << sources::parseNoteName ("bb2") << "\n";

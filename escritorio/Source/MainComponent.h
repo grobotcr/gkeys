@@ -32,6 +32,11 @@ private:
     int soundOctave (const gk::SoundRef&) const;
     void transposeTo (int key);
     void showTransposeMenu();
+    void showTempoMenu();
+    void setTempo (int bpm);
+    void showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea);
+    void editLayer (int layer, std::function<void (gk::Layer&)> change);
+    std::vector<double> tapTimes;
     void setShowingNotes (bool);
     void showMenu();
     void openAudioSettings();
@@ -54,7 +59,7 @@ private:
 
     FlatButton prev, next, mixTab { "Mezcla" }, notesTab { "Notas" }, panicButton { juce::String::fromUTF8 ("PÁNICO") },
                menuButton, addButton { "+ Agregar" }, midiStatus, audioStatus,
-               octaveDown { "-" }, octaveUp { "+" }, transposeButton, padSoundButton;
+               octaveDown { "-" }, octaveUp { "+" }, transposeButton, tempoButton, padSoundButton;
     Fader master { false }, padLevel { false }, reverb { false }, brightness { false };
     juce::OwnedArray<FlatButton> padKeys;
     juce::OwnedArray<ChannelStrip> strips;
@@ -64,6 +69,6 @@ private:
     juce::TextEditor notes;
     LibraryComponent libraryView { library };
 
-    juce::Rectangle<int> octaveBox, transposeBox, topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
+    juce::Rectangle<int> octaveBox, transposeBox, tempoBox, topBar, titleArea, keyBox, masterBox, setlistPanel, padPanel, mixerPanel,
                          effectsArea, keyboardPanel, notesPanel, padStatusArea;
 };

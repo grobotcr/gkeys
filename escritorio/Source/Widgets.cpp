@@ -126,14 +126,6 @@ ChannelStrip::ChannelStrip (int i) : index (i)
     fader.fill = GK::strips[i];
     fader.onChange = [this] (double v) { layer.volume = v; repaint (valueArea); if (onVolume) onVolume (v); };
     addAndMakeVisible (fader);
-    insertReverb.setRange (0.0, 1.0, 0.01);
-    insertReverb.setSliderStyle (juce::Slider::LinearHorizontal);
-    insertReverb.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 56, 22);
-    insertReverb.textFromValueFunction = [] (double value) { return "REV " + juce::String (juce::roundToInt (value * 100.0)); };
-    insertReverb.setName ("Reverb");
-    insertReverb.setTooltip ("Reverb de este canal");
-    insertReverb.onValueChange = [this] { if (onReverb) onReverb (insertReverb.getValue()); };
-    addAndMakeVisible (insertReverb);
     toggle.fontSize = 13.0f;
     toggle.radius = 5.0f;
     toggle.onClick = [this] { if (onToggle) onToggle(); };
@@ -145,7 +137,6 @@ void ChannelStrip::setLayer (const gk::Layer& l, const juce::String& st)
     layer = l;
     status = st;
     fader.setValue (l.volume);
-    insertReverb.setValue (l.insertReverb, juce::dontSendNotification);
     toggle.setButtonText (l.muted ? "APAGADO" : "ACTIVO");
     toggle.fill = l.muted ? GK::well : GK::raised;
     toggle.ink = l.muted ? juce::Colour (0xff8a8a8a) : GK::strips[index];
@@ -159,7 +150,12 @@ void ChannelStrip::resized()
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (30);
     soundArea = r.removeFromTop (50);
-    insertReverb.setBounds (r.removeFromTop (28).reduced (6, 0));
+    r.removeFromTop (6);
+    for (auto& area : effectAreas)
+    {
+        area = r.removeFromTop (38).reduced (6, 0);
+        r.removeFromTop (4);
+    }
     toggle.setBounds (r.removeFromBottom (52).reduced (6, 0).withTrimmedBottom (8));
     valueArea = r.removeFromBottom (32);
     fader.setBounds (r.reduced (0, 10));
@@ -189,9 +185,63 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.setColour (GK::well);
     g.fillRect (soundArea.withTop (soundArea.getBottom() - 1));
 
+    for (int slot = 0; slot < 4; ++slot) paintEffect (g, slot);
+
     g.setColour (GK::text);
     g.setFont (GK::mono (20.0f, true));
     g.drawText (juce::String (juce::roundToInt (layer.volume * 100.0)), valueArea, juce::Justification::centred);
+}
+
+void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
+{
+    const auto area = effectAreas[(size_t) slot];
+    if (area.isEmpty()) return;
+    bool empty, on;
+    juce::String caption, name;
+    if (slot == 0)
+    {
+        empty = layer.midiEffect.type == gk::midiNone;
+        on = layer.midiEffect.on;
+        caption = "MIDI";
+        name = gk::midiEffectLabel (layer.midiEffect.type);
+    }
+    else
+    {
+        const auto& e = layer.effects[(size_t) slot - 1];
+        empty = e.type == gk::fxNone;
+        on = e.on;
+        caption = "Audio 0" + juce::String (slot);
+        name = gk::effectLabel (e.type);
+    }
+    const bool lit = on && ! empty;
+    auto r = area.toFloat();
+    juce::Path shape;
+    shape.addRoundedRectangle (r, 5.0f);
+    g.saveState();
+    g.reduceClipRegion (shape);
+    g.setColour (GK::raised);
+    g.fillRect (r);
+    auto power = r.removeFromLeft (30.0f);
+    g.setColour (lit ? GK::strips[index] : GK::well);
+    g.fillRect (power);
+    g.restoreState();
+    // Power symbol.
+    const auto c = power.getCentre();
+    juce::Path symbol;
+    symbol.addCentredArc (c.x, c.y + 1.0f, 6.0f, 6.0f, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
+    symbol.startNewSubPath (c.x, c.y - 6.0f);
+    symbol.lineTo (c.x, c.y);
+    g.setColour (lit ? juce::Colour (0xff121212) : GK::muted);
+    g.strokePath (symbol, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    auto text = r.reduced (6.0f, 3.0f);
+    g.setColour (GK::muted);
+    g.setFont (GK::font (9.5f));
+    g.drawText (caption, text.removeFromTop (12.0f), juce::Justification::centredLeft, true);
+    g.setColour (empty ? GK::muted : GK::text);
+    g.setFont (GK::font (12.5f, true));
+    g.drawFittedText (name, text.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 1.0f);
 }
 
 void ChannelStrip::mouseUp (const juce::MouseEvent& e)
@@ -203,6 +253,24 @@ void ChannelStrip::mouseUp (const juce::MouseEvent& e)
     else if (soundArea.contains (e.getPosition()))
     {
         if (onChooseSound) onChooseSound();
+    }
+    else
+    {
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            const auto area = effectAreas[(size_t) slot];
+            if (! area.contains (e.getPosition())) continue;
+            const bool empty = slot == 0 ? layer.midiEffect.type == gk::midiNone
+                                         : layer.effects[(size_t) slot - 1].type == gk::fxNone;
+            if (e.x < area.getX() + 30 && ! empty)
+            {
+                if (onToggleEffect) onToggleEffect (slot);
+            }
+            else if (onOpenEffect)
+            {
+                onOpenEffect (slot, localAreaToGlobal (area));
+            }
+        }
     }
 }
 

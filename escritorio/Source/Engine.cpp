@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include <algorithm>
 
 Engine::Engine()
 {
@@ -229,6 +230,7 @@ void Engine::loadSong (const gk::Song& next)
 {
     {
         const juce::SpinLock::ScopedLockType sl (lock);
+        if (song.id != next.id) stopMidiEffects();
         song = next;
         hasSong = true;
     }
@@ -266,6 +268,104 @@ void Engine::panic()
     if (drone != nullptr) drone->allNotesOff (true);
     if (drums != nullptr) drums->allNotesOff (true);
     droneNote = -1;
+    stopMidiEffects();
+    for (auto& layer : soundingCount) layer.fill (0);
+}
+
+// MARK: - MIDI effects
+
+int Engine::expand (int played, int note, int effect, std::array<int, 3>& out) const
+{
+    int count = 0;
+    auto add = [&] (int n) { if (n >= 0 && n <= 127 && count < 3) out[(size_t) count++] = n; };
+    add (played);
+    if (effect == gk::midiOctaveUp) add (played + 12);
+    else if (effect == gk::midiOctaveDown) add (played - 12);
+    else if (effect == gk::midiEasyChord)
+    {
+        // A triad that belongs to the song's key (major scale); outside it, a major triad.
+        static const int scale[7] = { 0, 2, 4, 5, 7, 9, 11 };
+        const int degree = ((note - song.key) % 12 + 12) % 12;
+        int index = -1;
+        for (int k = 0; k < 7; ++k) if (scale[k] == degree) index = k;
+        if (index >= 0)
+        {
+            add (played + (scale[(index + 2) % 7] - degree + 12) % 12);
+            add (played + (scale[(index + 4) % 7] - degree + 12) % 12);
+        }
+        else
+        {
+            add (played + 4);
+            add (played + 7);
+        }
+    }
+    return count;
+}
+
+void Engine::arpPress (int layer, int note, int played, float velocity)
+{
+    auto& a = arps[(size_t) layer];
+    a.fromInput[(size_t) note] = played;
+    bool present = false;
+    for (int k = 0; k < a.count; ++k) present = present || a.held[(size_t) k] == played;
+    if (! present && a.count < (int) a.held.size()) a.held[(size_t) a.count++] = played;
+    a.velocity = velocity;
+    if (a.count == 1) { a.step = 0; a.untilNext = 0.0; } // the first note sounds right away
+}
+
+void Engine::arpRelease (int layer, int note)
+{
+    auto& a = arps[(size_t) layer];
+    const int played = a.fromInput[(size_t) note];
+    if (played < 0) return;
+    a.fromInput[(size_t) note] = -1;
+    for (int k = 0; k < 128; ++k) if (a.fromInput[(size_t) k] == played) return; // still held by another key
+    int kept = 0;
+    for (int k = 0; k < a.count; ++k) if (a.held[(size_t) k] != played) a.held[(size_t) kept++] = a.held[(size_t) k];
+    a.count = kept;
+    if (a.count == 0 && a.playing >= 0)
+    {
+        if (sources[(size_t) layer] != nullptr) sources[(size_t) layer]->noteOff (a.playing);
+        a.playing = -1;
+    }
+}
+
+void Engine::arpAdvance (int samples)
+{
+    const double stepSamples = sampleRate * 60.0 / juce::jlimit (40, 220, song.tempo) / 4.0; // sixteenths
+    for (int layer = 0; layer < 8; ++layer)
+    {
+        auto& a = arps[(size_t) layer];
+        if (a.count == 0) continue;
+        a.untilNext -= samples;
+        if (a.untilNext > 0.0) continue;
+        a.untilNext += stepSamples;
+        if (a.untilNext < 0.0) a.untilNext = stepSamples;
+        // Up through the held notes, then the same an octave higher.
+        std::array<int, 16> sorted = a.held;
+        std::sort (sorted.begin(), sorted.begin() + a.count);
+        int pattern[32];
+        int length = 0;
+        for (int k = 0; k < a.count; ++k) pattern[length++] = sorted[(size_t) k];
+        for (int k = 0; k < a.count; ++k) if (sorted[(size_t) k] + 12 <= 127) pattern[length++] = sorted[(size_t) k] + 12;
+        const int next = pattern[a.step % length];
+        ++a.step;
+        auto& source = sources[(size_t) layer];
+        if (source == nullptr) continue;
+        if (a.playing >= 0) source->noteOff (a.playing);
+        source->noteOn (next, a.velocity);
+        a.playing = next;
+    }
+}
+
+void Engine::stopMidiEffects()
+{
+    for (int layer = 0; layer < 8; ++layer)
+    {
+        auto& a = arps[(size_t) layer];
+        if (a.playing >= 0 && sources[(size_t) layer] != nullptr) sources[(size_t) layer]->noteOff (a.playing);
+        a = Arpeggio();
+    }
 }
 
 void Engine::previewNote (int note)
@@ -330,7 +430,17 @@ void Engine::handle (const juce::MidiMessage& m)
                         auto& source = sources[(size_t) i];
                         if (source == nullptr || layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
                         const int played = note + noteShift[(size_t) note] + layer.transpose + soundShifts[(size_t) i] * 12;
-                        if (played >= 0 && played <= 127) source->noteOn (played, m.getFloatVelocity());
+                        const int effect = layer.midiEffect.on ? layer.midiEffect.type : gk::midiNone;
+                        if (effect == gk::midiArpeggiator)
+                        {
+                            if (played >= 0 && played <= 127) arpPress (i, note, played, m.getFloatVelocity());
+                            continue;
+                        }
+                        auto& count = soundingCount[(size_t) i][(size_t) note];
+                        auto& notes = soundingNotes[(size_t) i][(size_t) note];
+                        for (int k = 0; k < count; ++k) source->noteOff (notes[(size_t) k]);
+                        count = expand (played, note, effect, notes);
+                        for (int k = 0; k < count; ++k) source->noteOn (notes[(size_t) k], m.getFloatVelocity());
                     }
                 }
                 forward = true; // shown in the MIDI monitor
@@ -339,8 +449,18 @@ void Engine::handle (const juce::MidiMessage& m)
             {
                 for (int i = 0; i < 8; ++i)
                 {
+                    arpRelease (i, note);
+                    auto& source = sources[(size_t) i];
+                    auto& count = soundingCount[(size_t) i][(size_t) note];
+                    if (count > 0)
+                    {
+                        if (source != nullptr)
+                            for (int k = 0; k < count; ++k) source->noteOff (soundingNotes[(size_t) i][(size_t) note][(size_t) k]);
+                        count = 0;
+                        continue;
+                    }
                     const int played = note + noteShift[(size_t) note] + song.layers[(size_t) i].transpose + soundShifts[(size_t) i] * 12;
-                    if (played >= 0 && played <= 127 && sources[(size_t) i] != nullptr) sources[(size_t) i]->noteOff (played);
+                    if (played >= 0 && played <= 127 && source != nullptr) source->noteOff (played);
                 }
             }
         }
@@ -366,8 +486,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     blockSize = juce::jmax (512, device->getCurrentBufferSizeSamples());
     work.setSize (2, blockSize);
     droneWork.setSize (2, blockSize);
-    insertWork.setSize (2, blockSize);
-    for (auto& effect : insertReverbs) { effect.setSampleRate (sampleRate); effect.reset(); }
+    layerWork.setSize (2, blockSize);
+    for (auto& e : effects) e.prepare (sampleRate, blockSize);
     for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
     for (auto& s : retired) s->prepare (sampleRate, blockSize);
     if (drone != nullptr) drone->prepare (sampleRate, blockSize);
@@ -422,28 +542,26 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
         juce::FloatVectorOperations::clear (dr, n);
         {
             const juce::SpinLock::ScopedLockType sl (lock);
+            arpAdvance (n);
             for (int i = 0; i < 8; ++i)
             {
                 auto& s = sources[(size_t) i];
                 if (s == nullptr) continue;
                 const auto& layer = song.layers[(size_t) i];
-                if (layer.insertReverb <= 0.0 || layer.muted)
+                const float gain = layer.muted ? 0.0f : (float) layer.volume;
+                auto& fx = effects[(size_t) i];
+                if (! fx.active (layer.effects))
                 {
-                    s->renderAdd (l, r, n, layer.muted ? 0.0f : (float) layer.volume);
+                    s->renderAdd (l, r, n, gain);
                     continue;
                 }
-                insertWork.clear (0, n);
-                auto* left = insertWork.getWritePointer (0);
-                auto* right = insertWork.getWritePointer (1);
+                layerWork.clear (0, n);
+                auto* left = layerWork.getWritePointer (0);
+                auto* right = layerWork.getWritePointer (1);
                 s->renderAdd (left, right, n, 1.0f);
-                juce::Reverb::Parameters parameters;
-                parameters.wetLevel = (float) layer.insertReverb * 0.5f;
-                parameters.dryLevel = 1.0f - parameters.wetLevel;
-                auto& effect = insertReverbs[(size_t) i];
-                effect.setParameters (parameters);
-                effect.processStereo (left, right, n);
-                juce::FloatVectorOperations::addWithMultiply (l, left, (float) layer.volume, n);
-                juce::FloatVectorOperations::addWithMultiply (r, right, (float) layer.volume, n);
+                fx.process (left, right, n, layer.effects, song.tempo);
+                juce::FloatVectorOperations::addWithMultiply (l, left, gain, n);
+                juce::FloatVectorOperations::addWithMultiply (r, right, gain, n);
             }
             for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
             if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);

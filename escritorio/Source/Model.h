@@ -25,11 +25,38 @@ inline bool hasSound (const SoundRef& s) { return s.kind.isNotEmpty(); }
 juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
+/// Audio effects, in the same order and with the same ids as the iPad app.
+enum EffectType { fxNone = 0, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
+extern const char* const effectIds[effectTypeCount];
+juce::String effectLabel (int type);
+double effectDefaultMix (int type);
+int effectFromId (const juce::String&);
+
+enum MidiEffectType { midiNone = 0, midiOctaveUp, midiOctaveDown, midiEasyChord, midiArpeggiator, midiEffectTypeCount };
+extern const char* const midiEffectIds[midiEffectTypeCount];
+juce::String midiEffectLabel (int type);
+juce::String midiEffectDetail (int type);
+int midiEffectFromId (const juce::String&);
+
+struct EffectSlot
+{
+    int type = fxNone;
+    bool on = true;
+    double mix = 0.35;
+};
+
+struct MidiEffectSlot
+{
+    int type = midiNone;
+    bool on = true;
+};
+
 struct Layer
 {
     SoundRef sound;
     double volume = 0.0;
-    double insertReverb = 0.0;
+    std::array<EffectSlot, 3> effects; // three audio effects in series
+    MidiEffectSlot midiEffect;
     int lowKey = 0;
     int highKey = 127;
     int transpose = 0;
@@ -45,6 +72,7 @@ struct Song
     juce::String notes;
     int octave = 0;     // -3..+3, shifts every layer
     int transpose = 0;  // -12..+12 semitones
+    int tempo = 72;     // BPM for the delay and the arpeggiator
 };
 
 extern const char* const stripNames[8];

@@ -129,6 +129,73 @@ juce::File dataFolder()
     return dir;
 }
 
+const char* const effectIds[effectTypeCount] = { "none", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher" };
+const char* const midiEffectIds[midiEffectTypeCount] = { "none", "octaveUp", "octaveDown", "easyChord", "arpeggiator" };
+
+juce::String effectLabel (int type)
+{
+    switch (type)
+    {
+        case fxChorus: return "Chorus";
+        case fxDelay: return "Delay";
+        case fxHall: return "Reverb Sala";
+        case fxSpace: return "Reverb Espacial";
+        case fxShimmer: return "Shimmer";
+        case fxBitcrusher: return "Bitcrusher";
+        default: return juce::String::fromUTF8 ("Vacío");
+    }
+}
+
+double effectDefaultMix (int type)
+{
+    switch (type)
+    {
+        case fxChorus: return 0.5;
+        case fxDelay: return 0.3;
+        case fxHall: return 0.35;
+        case fxSpace: return 0.45;
+        case fxShimmer: return 0.4;
+        case fxBitcrusher: return 0.5;
+        default: return 0.0;
+    }
+}
+
+int effectFromId (const juce::String& id)
+{
+    for (int i = 0; i < effectTypeCount; ++i) if (id == effectIds[i]) return i;
+    return fxNone;
+}
+
+juce::String midiEffectLabel (int type)
+{
+    switch (type)
+    {
+        case midiOctaveUp: return "Octava arriba";
+        case midiOctaveDown: return "Octava abajo";
+        case midiEasyChord: return juce::String::fromUTF8 ("Acorde fácil");
+        case midiArpeggiator: return "Arpegiador";
+        default: return juce::String::fromUTF8 ("Vacío");
+    }
+}
+
+juce::String midiEffectDetail (int type)
+{
+    switch (type)
+    {
+        case midiOctaveUp: return "Suma la misma nota una octava arriba";
+        case midiOctaveDown: return "Suma la misma nota una octava abajo";
+        case midiEasyChord: return juce::String::fromUTF8 ("Una tecla toca el acorde del tono de la canción");
+        case midiArpeggiator: return "Arpegia las notas que mantienes, al tempo";
+        default: return "Sin efecto";
+    }
+}
+
+int midiEffectFromId (const juce::String& id)
+{
+    for (int i = 0; i < midiEffectTypeCount; ++i) if (id == midiEffectIds[i]) return i;
+    return midiNone;
+}
+
 static juce::var layerToVar (const Layer& l)
 {
     auto* o = new juce::DynamicObject();
@@ -139,7 +206,20 @@ static juce::var layerToVar (const Layer& l)
     sound->setProperty ("name", l.sound.name);
     o->setProperty ("sound", juce::var (sound));
     o->setProperty ("volume", l.volume);
-    o->setProperty ("insertReverb", l.insertReverb);
+    juce::Array<juce::var> effects;
+    for (auto& e : l.effects)
+    {
+        auto* fx = new juce::DynamicObject();
+        fx->setProperty ("type", effectIds[e.type]);
+        fx->setProperty ("isOn", e.on);
+        fx->setProperty ("mix", e.mix);
+        effects.add (juce::var (fx));
+    }
+    o->setProperty ("effects", effects);
+    auto* midi = new juce::DynamicObject();
+    midi->setProperty ("type", midiEffectIds[l.midiEffect.type]);
+    midi->setProperty ("isOn", l.midiEffect.on);
+    o->setProperty ("midiEffect", juce::var (midi));
     o->setProperty ("lowKey", l.lowKey);
     o->setProperty ("highKey", l.highKey);
     o->setProperty ("transpose", l.transpose);
@@ -161,7 +241,27 @@ static Layer layerFromVar (const juce::var& v, Layer fallback)
         if (l.sound.kind == "builtin") l.sound = {};
     }
     // Sessions from version 0.11 stored only a built-in instrument number: no sound now.
-    l.insertReverb = juce::jlimit (0.0, 1.0, (double) v.getProperty ("insertReverb", fallback.insertReverb));
+    if (auto* effects = v.getProperty ("effects", {}).getArray())
+    {
+        for (int i = 0; i < juce::jmin (3, effects->size()); ++i)
+        {
+            auto& e = effects->getReference (i);
+            l.effects[(size_t) i].type = effectFromId (e.getProperty ("type", "none").toString());
+            l.effects[(size_t) i].on = (bool) e.getProperty ("isOn", true);
+            l.effects[(size_t) i].mix = juce::jlimit (0.0, 1.0, (double) e.getProperty ("mix", 0.35));
+        }
+    }
+    else if ((double) v.getProperty ("insertReverb", 0.0) > 0.0)
+    {
+        // The single channel reverb of version 0.14 becomes the first effect.
+        l.effects[0] = { fxHall, true, juce::jlimit (0.0, 1.0, (double) v.getProperty ("insertReverb", 0.0)) };
+    }
+    auto midi = v.getProperty ("midiEffect", {});
+    if (midi.isObject())
+    {
+        l.midiEffect.type = midiEffectFromId (midi.getProperty ("type", "none").toString());
+        l.midiEffect.on = (bool) midi.getProperty ("isOn", true);
+    }
     l.volume = juce::jlimit (0.0, 1.0, (double) v.getProperty ("volume", fallback.volume));
     l.lowKey = juce::jlimit (0, 127, (int) v.getProperty ("lowKey", 0));
     l.highKey = juce::jlimit (l.lowKey, 127, (int) v.getProperty ("highKey", 127));
@@ -186,6 +286,7 @@ Session loadSession()
             song.id = v.getProperty ("id", song.id).toString();
             song.notes = v.getProperty ("notes", "").toString();
             song.octave = juce::jlimit (-3, 3, (int) v.getProperty ("octave", 0));
+            song.tempo = juce::jlimit (40, 220, (int) v.getProperty ("tempo", 72));
             song.transpose = juce::jlimit (-12, 12, (int) v.getProperty ("transpose", 0));
             if (auto* layers = v.getProperty ("layers", {}).getArray())
                 for (int i = 0; i < 8 && i < layers->size(); ++i)
@@ -259,6 +360,7 @@ bool saveSession (const Session& s)
         o->setProperty ("key", song.key);
         o->setProperty ("notes", song.notes);
         o->setProperty ("octave", song.octave);
+        o->setProperty ("tempo", song.tempo);
         o->setProperty ("transpose", song.transpose);
         juce::Array<juce::var> layers;
         for (auto& l : song.layers) layers.add (layerToVar (l));

@@ -73,6 +73,11 @@ MainComponent::MainComponent()
     transposeButton.onClick = [this] { showTransposeMenu(); };
     transposeButton.setTitle ("Transponer: elegir tono");
     addAndMakeVisible (transposeButton);
+    tempoButton.fill = juce::Colours::transparentBlack;
+    tempoButton.outline = false;
+    tempoButton.onClick = [this] { showTempoMenu(); };
+    tempoButton.setTitle ("Tempo de la canción");
+    addAndMakeVisible (tempoButton);
     octaveDown.setTitle ("Bajar octava");
     octaveUp.setTitle ("Subir octava");
 
@@ -141,10 +146,15 @@ MainComponent::MainComponent()
         {
             if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].volume = v; update (copy, false); }
         };
-        s->onReverb = [this, i] (double value)
+        s->onToggleEffect = [this, i] (int slot)
         {
-            if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].insertReverb = value; update (copy, false); }
+            editLayer (i, [slot] (gk::Layer& l)
+            {
+                if (slot == 0) l.midiEffect.on = ! l.midiEffect.on;
+                else l.effects[(size_t) slot - 1].on = ! l.effects[(size_t) slot - 1].on;
+            });
         };
+        s->onOpenEffect = [this, i] (int slot, juce::Rectangle<int> area) { showEffectMenu (i, slot, area); };
         s->onToggle = [this, i]
         {
             if (auto* song = current())
@@ -523,6 +533,166 @@ void MainComponent::showTransposeMenu()
     juce::CallOutBox::launchAsynchronously (std::move (menu), transposeButton.getScreenBounds(), nullptr);
 }
 
+void MainComponent::editLayer (int layer, std::function<void (gk::Layer&)> change)
+{
+    if (auto* song = current())
+    {
+        auto copy = *song;
+        change (copy.layers[(size_t) layer]);
+        update (copy, false);
+    }
+}
+
+void MainComponent::setTempo (int bpm)
+{
+    if (auto* song = current())
+    {
+        auto copy = *song;
+        copy.tempo = juce::jlimit (40, 220, bpm);
+        update (copy, false);
+    }
+}
+
+void MainComponent::showTempoMenu()
+{
+    struct Menu : juce::Component
+    {
+        juce::OwnedArray<FlatButton> steps;
+        FlatButton tap { "TAP" };
+        std::function<int()> bpm;
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (GK::panel);
+            GK::label (g, juce::String::fromUTF8 ("TEMPO DE LA CANCIÓN"), getLocalBounds().reduced (16, 12).withHeight (16));
+            g.setColour (GK::text);
+            g.setFont (GK::font (30.0f, true));
+            g.drawText (juce::String (bpm()) + " BPM", juce::Rectangle<int> (16, 34, getWidth() - 32, 40), juce::Justification::centred);
+        }
+    };
+    auto menu = std::make_unique<Menu>();
+    juce::Component::SafePointer<MainComponent> safe (this);
+    menu->bpm = [safe] { auto* song = safe != nullptr ? safe->current() : nullptr; return song != nullptr ? song->tempo : 72; };
+    const int deltas[4] = { -5, -1, 1, 5 };
+    auto* raw = menu.get();
+    for (int k = 0; k < 4; ++k)
+    {
+        const int d = deltas[k];
+        auto* b = menu->steps.add (new FlatButton (d > 0 ? "+" + juce::String (d) : juce::String (d)));
+        b->setBounds (16 + k * 64, 82, 58, 44);
+        b->onClick = [safe, d, raw]
+        {
+            if (safe == nullptr) return;
+            if (auto* song = safe->current()) safe->setTempo (song->tempo + d);
+            raw->repaint();
+        };
+        menu->addAndMakeVisible (b);
+    }
+    menu->tap.setButtonText (juce::String::fromUTF8 ("TAP · toca al ritmo"));
+    menu->tap.fill = GK::accent;
+    menu->tap.ink = GK::onAccent;
+    menu->tap.setBounds (16, 134, 4 * 64 - 6, 52);
+    menu->tap.onClick = [safe, raw]
+    {
+        if (safe == nullptr) return;
+        const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+        auto& taps = safe->tapTimes;
+        taps.erase (std::remove_if (taps.begin(), taps.end(), [now] (double t) { return now - t > 3.0; }), taps.end());
+        taps.push_back (now);
+        if (taps.size() > 5) taps.erase (taps.begin());
+        if (taps.size() >= 2)
+        {
+            const double average = (taps.back() - taps.front()) / (double) (taps.size() - 1);
+            if (average > 0.0) safe->setTempo (juce::roundToInt (60.0 / average));
+        }
+        raw->repaint();
+    };
+    menu->addAndMakeVisible (menu->tap);
+    menu->setSize (16 * 2 + 4 * 64 - 6, 202);
+    juce::CallOutBox::launchAsynchronously (std::move (menu), tempoButton.getScreenBounds(), nullptr);
+}
+
+void MainComponent::showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea)
+{
+    auto* song = current();
+    if (song == nullptr) return;
+    const auto& l = song->layers[(size_t) layer];
+    const bool midi = slot == 0;
+    const int count = midi ? gk::midiEffectTypeCount : gk::effectTypeCount;
+    const int selected = midi ? l.midiEffect.type : l.effects[(size_t) slot - 1].type;
+
+    struct Menu : juce::Component
+    {
+        juce::String title;
+        juce::OwnedArray<FlatButton> choices;
+        Fader mix { false };
+        bool showMix = false;
+        std::function<double()> mixValue;
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (GK::panel);
+            GK::label (g, title, getLocalBounds().reduced (16, 12).withHeight (16));
+            if (showMix)
+            {
+                GK::label (g, "MEZCLA", juce::Rectangle<int> (16, mix.getY(), 70, mix.getHeight()));
+                g.setColour (GK::text);
+                g.setFont (GK::mono (13.0f));
+                g.drawText (juce::String (juce::roundToInt (mixValue() * 100.0)) + "%",
+                            juce::Rectangle<int> (getWidth() - 60, mix.getY(), 44, mix.getHeight()), juce::Justification::centredRight);
+            }
+        }
+    };
+    auto menu = std::make_unique<Menu>();
+    auto* raw = menu.get();
+    menu->title = (midi ? juce::String ("EFECTO MIDI") : "AUDIO 0" + juce::String (slot)) + juce::String::fromUTF8 (" · ") + gk::stripNames[layer];
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const int width = 300;
+    int y = 36;
+    for (int type = 0; type < count; ++type)
+    {
+        auto text = midi ? gk::midiEffectLabel (type) : gk::effectLabel (type);
+        if (midi) text << "\n" << gk::midiEffectDetail (type);
+        auto* b = menu->choices.add (new FlatButton (text));
+        b->justification = juce::Justification::centredLeft;
+        b->textInset = 12;
+        b->fontSize = midi ? 13.0f : 15.0f;
+        b->fill = type == selected ? GK::raised : juce::Colours::transparentBlack;
+        b->outline = false;
+        b->ink = type == selected ? GK::accent : GK::text;
+        const int h = midi ? 46 : 38;
+        b->setBounds (12, y, width - 24, h);
+        y += h + 2;
+        b->onClick = [safe, layer, slot, type, b, midi]
+        {
+            if (safe != nullptr)
+                safe->editLayer (layer, [slot, type, midi] (gk::Layer& target)
+                {
+                    if (midi) target.midiEffect = { type, true };
+                    else if (target.effects[(size_t) slot - 1].type != type)
+                        target.effects[(size_t) slot - 1] = { type, true, gk::effectDefaultMix (type) };
+                });
+            if (auto* box = b->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+        };
+        menu->addAndMakeVisible (b);
+    }
+    if (! midi && selected != gk::fxNone)
+    {
+        menu->showMix = true;
+        menu->mix.fill = GK::strips[layer];
+        menu->mix.setValue (l.effects[(size_t) slot - 1].mix);
+        menu->mix.setBounds (90, y + 10, width - 90 - 66, 36);
+        menu->mixValue = [raw] { return raw->mix.getValue(); };
+        menu->mix.onChange = [safe, layer, slot, raw] (double v)
+        {
+            if (safe != nullptr) safe->editLayer (layer, [slot, v] (gk::Layer& target) { target.effects[(size_t) slot - 1].mix = v; });
+            raw->repaint();
+        };
+        menu->addAndMakeVisible (menu->mix);
+        y += 56;
+    }
+    menu->setSize (width, y + 10);
+    juce::CallOutBox::launchAsynchronously (std::move (menu), screenArea, nullptr);
+}
+
 void MainComponent::handleEvent (const gk::MidiEventInfo& e)
 {
     lastEvent = e.label();
@@ -713,25 +883,28 @@ void MainComponent::resized()
         auto t = topBar.reduced (12, 0);
         prev.setBounds (t.removeFromLeft (44).withSizeKeepingCentre (44, 44));
         t.removeFromLeft (8);
-        titleArea = t.removeFromLeft (170);
+        titleArea = t.removeFromLeft (128);
         t.removeFromLeft (8);
         next.setBounds (t.removeFromLeft (44).withSizeKeepingCentre (44, 44));
         t.removeFromLeft (10);
         keyBox = t.removeFromLeft (64).withSizeKeepingCentre (64, 52);
         t.removeFromLeft (8);
-        octaveBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
+        octaveBox = t.removeFromLeft (146).withSizeKeepingCentre (146, 52);
         t.removeFromLeft (6);
-        transposeBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
+        transposeBox = t.removeFromLeft (132).withSizeKeepingCentre (132, 52);
+        t.removeFromLeft (6);
+        tempoBox = t.removeFromLeft (74).withSizeKeepingCentre (74, 52);
+        tempoButton.setBounds (tempoBox);
         octaveDown.setBounds (octaveBox.reduced (4).removeFromLeft (38));
         octaveUp.setBounds (octaveBox.reduced (4).removeFromRight (38));
         transposeButton.setBounds (transposeBox);
 
         menuButton.setBounds (t.removeFromRight (44).withSizeKeepingCentre (44, 44));
         t.removeFromRight (8);
-        masterBox = t.removeFromRight (170).withSizeKeepingCentre (170, 48);
+        masterBox = t.removeFromRight (156).withSizeKeepingCentre (156, 48);
         master.setBounds (masterBox.withTrimmedLeft (70).withTrimmedRight (36).withSizeKeepingCentre (masterBox.getWidth() - 106, 44));
         t.removeFromRight (8);
-        panicButton.setBounds (t.removeFromRight (112).withSizeKeepingCentre (112, 44));
+        panicButton.setBounds (t.removeFromRight (114).withSizeKeepingCentre (114, 44));
 
         auto seg = t.withSizeKeepingCentre (juce::jmin (140, t.getWidth() - 12), 38);
         mixTab.setBounds (seg.removeFromLeft (seg.getWidth() / 2));
@@ -852,6 +1025,14 @@ void MainComponent::paint (juce::Graphics& g)
         chevron.lineTo (cx + 4.0f, cy - 2.0f);
         g.setColour (GK::muted);
         g.strokePath (chevron, juce::PathStrokeType (1.8f));
+    }
+    {
+        g.setColour (GK::ground);
+        g.fillRoundedRectangle (tempoBox.toFloat(), 6.0f);
+        GK::label (g, "TEMPO", tempoBox.withHeight (20).withTrimmedTop (5), juce::Justification::centred);
+        g.setColour (GK::text);
+        g.setFont (GK::font (22.0f, true));
+        g.drawText (juce::String (song != nullptr ? song->tempo : 72), tempoBox.withTrimmedTop (18), juce::Justification::centred);
     }
 
     auto seg = mixTab.getBounds().getUnion (notesTab.getBounds()).expanded (3);
