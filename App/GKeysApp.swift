@@ -279,6 +279,15 @@ final class PerformanceModel: ObservableObject {
         update(song)
     }
 
+    /// Makes the current song sound in `key` (0 = C), using the shortest transposition.
+    func transposeTo(_ key: Int) {
+        guard var song = current else { return }
+        var delta = ((key - song.key) % 12 + 12) % 12
+        if delta > 6 { delta -= 12 }
+        song.transpose = delta
+        update(song)
+    }
+
     func shiftTranspose(_ delta: Int) {
         guard var song = current else { return }
         song.transpose = min(12, max(-12, song.transposeShift + delta))

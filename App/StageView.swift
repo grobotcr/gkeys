@@ -49,6 +49,7 @@ struct StageView: View {
     @State private var showingEditor = false
     @State private var showingNotes = false
     @State private var pickerTarget: SoundTarget? = nil
+    @State private var showingTranspose = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,7 +100,7 @@ struct StageView: View {
             .frame(width: 64, height: 52)
             .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
             shiftControl("OCTAVA", value: model.current?.octaveShift ?? 0, down: { model.shiftOctave(-1) }, up: { model.shiftOctave(1) })
-            shiftControl("TRANSP.", value: model.current?.transposeShift ?? 0, down: { model.shiftTranspose(-1) }, up: { model.shiftTranspose(1) })
+            transposeControl
 
             Spacer(minLength: 4)
             HStack(spacing: 0) {
@@ -132,6 +133,62 @@ struct StageView: View {
         .padding(.horizontal, 12).frame(height: 68)
         .background(GK.bar)
         .overlay(alignment: .bottom) { Rectangle().fill(GK.line).frame(height: 1) }
+    }
+
+    private var soundingKey: Int { ((model.current?.key ?? 0) + (model.current?.transposeShift ?? 0) + 120) % 12 }
+
+    private var transposeControl: some View {
+        let shift = model.current?.transposeShift ?? 0
+        return Button { showingTranspose = true } label: {
+            VStack(spacing: 0) {
+                GK.label("TRANSPOSE")
+                HStack(spacing: 6) {
+                    Text(NoteName.label(soundingKey)).font(GK.font(24, .bold))
+                        .foregroundStyle(shift == 0 ? GK.text : GK.warn)
+                    if shift != 0 {
+                        Text(shift > 0 ? "+\(shift)" : "\(shift)").font(GK.mono(13, .bold)).foregroundStyle(GK.warn)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(GK.muted)
+                }
+            }
+            .frame(width: 150, height: 52)
+            .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(shift == 0 ? Color.clear : GK.warn.opacity(0.6)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Transponer: suena en \(NoteName.label(soundingKey))")
+        .popover(isPresented: $showingTranspose) { transposeMenu }
+    }
+
+    private var transposeMenu: some View {
+        let songKey = model.current?.key ?? 0
+        return VStack(alignment: .leading, spacing: 12) {
+            GK.label("TONO EN QUE QUIERES QUE SUENE")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(58), spacing: 6), count: 6), spacing: 6) {
+                ForEach(0..<12, id: \.self) { key in
+                    let selected = key == soundingKey
+                    Button { model.transposeTo(key); showingTranspose = false } label: {
+                        VStack(spacing: 0) {
+                            Text(NoteName.label(key)).font(GK.font(19, .bold))
+                            if key == songKey { Text("ORIGINAL").font(GK.font(8, .bold)) }
+                        }
+                        .frame(width: 58, height: 50)
+                        .foregroundStyle(selected ? GK.onAccent : (key == songKey ? GK.accent : GK.text))
+                        .background(selected ? GK.accent : Color(white: 0.2), in: RoundedRectangle(cornerRadius: 6))
+                    }.buttonStyle(.plain)
+                }
+            }
+            Button { model.transposeTo(songKey); showingTranspose = false } label: {
+                Text("Volver al tono original (\(NoteName.label(songKey)))").font(GK.font(15, .bold))
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(GK.raised, in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain)
+        }
+        .padding(18)
+        .frame(width: 418)
+        .background(GK.panel)
+        .presentationCompactAdaptation(.popover)
     }
 
     private func shiftControl(_ title: String, value: Int, down: @escaping () -> Void, up: @escaping () -> Void) -> some View {
