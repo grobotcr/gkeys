@@ -1,11 +1,20 @@
 #include "LibraryComponent.h"
 #include "AndroidSupport.h"
 
-static const char* const categoryNames[] = { "Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas", "Otros" };
+static const juce::StringArray& categoryNames()
+{
+    static const juce::StringArray names { "Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas",
+                                           juce::String::fromUTF8 ("Percusión"), "Otros" };
+    return names;
+}
 static const char* const formatNames[] = { "Todos", "SF2", "SFZ", "WAV" };
 
-static juce::String targetName (int strip) { return strip == 8 ? juce::String ("PAD DE TONALIDAD") : juce::String (gk::stripNames[strip]); }
-static juce::Colour targetColour (int strip) { return strip == 8 ? GK::accent : GK::strips[strip]; }
+static juce::String targetName (int strip)
+{
+    if (strip == 9) return juce::String::fromUTF8 ("PERCUSIÓN");
+    return strip == 8 ? juce::String ("PAD DE TONALIDAD") : juce::String (gk::stripNames[strip]);
+}
+static juce::Colour targetColour (int strip) { return strip == 9 ? GK::warn : strip == 8 ? GK::accent : GK::strips[strip]; }
 
 static juce::Colour formatColour (const juce::String& f)
 {
@@ -69,7 +78,15 @@ LibraryComponent::LibraryComponent (Library& lib) : library (lib)
     load.fontSize = 16.0f;
     load.outline = false;
     load.onClick = [this] { if (auto* e = selectedEntry(); e != nullptr && onLoad) onLoad (strip, e->ref); };
-    for (auto* b : { &back, &addFolder, &importFile, &listen, &load }) addAndMakeVisible (b);
+    for (auto* b : { &back, &addFolder, &importFile, &listen, &load, &octaveDown, &octaveUp, &hideButton }) addAndMakeVisible (b);
+    octaveDown.fontSize = octaveUp.fontSize = 20.0f;
+    octaveDown.onClick = [this] { if (auto* e = selectedEntry(); e != nullptr && onShiftOctave) { onShiftOctave (e->ref, -1); list.repaint(); repaint (detailPanel); } };
+    octaveUp.onClick = [this] { if (auto* e = selectedEntry(); e != nullptr && onShiftOctave) { onShiftOctave (e->ref, 1); list.repaint(); repaint (detailPanel); } };
+    hideButton.fill = juce::Colours::transparentBlack;
+    hideButton.ink = GK::muted;
+    hideButton.outline = false;
+    hideButton.fontSize = 13.0f;
+    hideButton.onClick = [this] { if (auto* e = selectedEntry()) showSoundMenu (*e); };
 
     search.setTextToShowWhenEmpty ("Buscar por nombre o carpeta", GK::muted);
     search.setFont (GK::font (15.0f));
@@ -81,7 +98,7 @@ LibraryComponent::LibraryComponent (Library& lib) : library (lib)
     search.onTextChange = [this] { applyFilter(); };
     addAndMakeVisible (search);
 
-    for (auto* name : categoryNames)
+    for (auto& name : categoryNames())
     {
         auto* b = categoryButtons.add (new FlatButton (name));
         b->outline = false;
@@ -89,7 +106,7 @@ LibraryComponent::LibraryComponent (Library& lib) : library (lib)
         b->fontSize = 15.0f;
         b->justification = juce::Justification::centredLeft;
         b->textInset = 14;
-        b->onClick = [this, n = juce::String (name)] { category = n; styleChips(); applyFilter(); };
+        b->onClick = [this, n = name] { category = n; styleChips(); applyFilter(); };
         addAndMakeVisible (b);
     }
     for (auto* name : formatNames)
@@ -120,6 +137,7 @@ LibraryComponent::LibraryComponent (Library& lib) : library (lib)
 void LibraryComponent::open (int s, const gk::SoundRef& current)
 {
     strip = s;
+    category = s == 9 ? juce::String::fromUTF8 ("Percusión") : juce::String ("Todos");
     selectedRef = current;
     styleChips();
     refreshEntries();
@@ -166,7 +184,7 @@ void LibraryComponent::styleChips()
 {
     for (int i = 0; i < categoryButtons.size(); ++i)
     {
-        const bool on = category == categoryNames[i];
+        const bool on = category == categoryNames()[i];
         categoryButtons[i]->fill = on ? GK::raised : juce::Colours::transparentBlack;
         categoryButtons[i]->ink = on ? juce::Colours::white : juce::Colour (0xffbdbdbd);
         categoryButtons[i]->decorate = on ? std::function<void (juce::Graphics&, juce::Rectangle<float>)> (
@@ -188,7 +206,8 @@ void LibraryComponent::styleChips()
         stripButtons[i]->ink = on ? juce::Colour (0xff121212) : juce::Colour (0xffbdbdbd);
         stripButtons[i]->repaint();
     }
-    load.setButtonText (strip == 8 ? juce::String ("Cargar en el pad") : "Cargar en " + juce::String (gk::stripNames[strip]));
+    load.setButtonText (strip == 9 ? juce::String::fromUTF8 ("Usar en los pads de percusión")
+                        : strip == 8 ? juce::String ("Cargar en el pad") : "Cargar en " + juce::String (gk::stripNames[strip]));
 }
 
 const LibraryEntry* LibraryComponent::selectedEntry() const
@@ -202,6 +221,44 @@ void LibraryComponent::selectedRowsChanged (int)
 {
     if (auto* e = selectedEntry()) selectedRef = e->ref;
     repaint (detailPanel);
+}
+
+void LibraryComponent::listBoxItemClicked (int row, const juce::MouseEvent& e)
+{
+    if (row < 0 || row >= (int) visible.size()) return;
+    if (e.mods.isPopupMenu() || e.getLengthOfMousePress() > 550) showSoundMenu (all[(size_t) visible[(size_t) row]]);
+}
+
+void LibraryComponent::showSoundMenu (const LibraryEntry& entry)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader (entry.ref.name);
+    menu.addItem (1, "Subir una octava");
+    menu.addItem (2, "Bajar una octava");
+    menu.addItem (3, "Octava original");
+    menu.addSeparator();
+    menu.addItem (4, "Quitar de la biblioteca");
+    auto ref = entry.ref;
+    juce::Component::SafePointer<LibraryComponent> safe (this);
+    menu.showMenuAsync ({}, [safe, ref] (int r)
+    {
+        if (safe == nullptr) return;
+        if (r >= 1 && r <= 3 && safe->onShiftOctave) safe->onShiftOctave (ref, r == 1 ? 1 : r == 2 ? -1 : 0);
+        if (r == 4)
+        {
+            const auto text = juce::String::fromUTF8 ("Se quitará de la lista; el archivo no se borra de tu disco. "
+                                                      "Los canales que lo usan conservan el sonido hasta que elijas otro. "
+                                                      "Para verlo de nuevo: menú > Restaurar sonidos quitados.");
+            auto options = juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::QuestionIcon,
+                                                                         juce::String::fromUTF8 ("¿Quitar «") + ref.name + juce::String::fromUTF8 ("»?"),
+                                                                         text, "Quitar", "Cancelar", safe.getComponent());
+            juce::AlertWindow::showAsync (options, [safe, ref] (int choice)
+            {
+                if (safe != nullptr && choice == 1 && safe->onHide) safe->onHide (ref);
+            });
+        }
+        if (safe != nullptr) { safe->list.repaint(); safe->repaint(); }
+    });
 }
 
 void LibraryComponent::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
@@ -279,7 +336,7 @@ void LibraryComponent::resized()
     body.removeFromRight (8);
     listPanel = body;
 
-    categoriesPanel = left.removeFromTop (20 + 36 + 40 * (int) std::size (categoryNames));
+    categoriesPanel = left.removeFromTop (20 + 36 + 40 * categoryNames().size());
     left.removeFromTop (8);
     formatsPanel = left.removeFromTop (20 + 30 + 2 * 38);
     left.removeFromTop (8);
@@ -311,6 +368,12 @@ void LibraryComponent::resized()
         stripButtons[i]->setBounds (grid.getX() + (i % 4) * (w + 5), grid.getY() + (i / 4) * 41, w, 36);
     d.removeFromBottom (36);
     listen.setBounds (d.removeFromBottom (44));
+    d.removeFromBottom (10);
+    octaveRow = d.removeFromBottom (44);
+    octaveUp.setBounds (octaveRow.withLeft (octaveRow.getRight() - 44));
+    octaveDown.setBounds (octaveRow.withLeft (octaveRow.getRight() - 44 - 50 - 44).withWidth (44));
+    d.removeFromBottom (4);
+    hideButton.setBounds (d.removeFromBottom (30));
 }
 
 void LibraryComponent::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
@@ -342,6 +405,13 @@ void LibraryComponent::paintListBoxItem (int row, juce::Graphics& g, int width, 
     g.setColour (juce::Colour (0xffbdbdbd));
     g.setFont (GK::font (14.0f));
     g.drawText (e.category, catCol, juce::Justification::centredLeft);
+    if (const int oct = octaveFor ? octaveFor (e.ref) : 0; oct != 0)
+    {
+        g.setColour (GK::warn);
+        g.setFont (GK::mono (11.0f, true));
+        g.drawText ((oct > 0 ? "OCT +" : "OCT ") + juce::String (oct), catCol.withX (catCol.getX() - 64).withWidth (60),
+                    juce::Justification::centredRight);
+    }
 
     const auto f = formatOf (e);
     auto badge = formatCol.withSizeKeepingCentre (GK::font (12.0f, true).getStringWidth (f) + 16, 24).withX (formatCol.getX());
@@ -512,5 +582,13 @@ void LibraryComponent::paint (juce::Graphics& g)
     g.setColour (GK::muted);
     g.setFont (GK::font (13.0f));
     g.drawFittedText (e->note, d.removeFromTop (60), juce::Justification::topLeft, 4);
-    GK::label (g, strip == 8 ? juce::String ("O CARGAR EN UN CANAL") : juce::String ("CARGAR EN EL CANAL"), stripButtons[0]->getBounds().withY (stripButtons[0]->getY() - 26).withHeight (16).withWidth (200));
+    {
+        const int oct = octaveFor ? octaveFor (e->ref) : 0;
+        GK::label (g, "OCTAVA DEL SONIDO", octaveRow.withRight (octaveDown.getX() - 6));
+        g.setColour (oct == 0 ? GK::text : GK::warn);
+        g.setFont (GK::mono (18.0f, true));
+        g.drawText (oct > 0 ? "+" + juce::String (oct) : juce::String (oct),
+                    octaveRow.withLeft (octaveDown.getRight()).withRight (octaveUp.getX()), juce::Justification::centred);
+    }
+    GK::label (g, strip >= 8 ? juce::String ("O CARGAR EN UN CANAL") : juce::String ("CARGAR EN EL CANAL"), stripButtons[0]->getBounds().withY (stripButtons[0]->getY() - 26).withHeight (16).withWidth (200));
 }

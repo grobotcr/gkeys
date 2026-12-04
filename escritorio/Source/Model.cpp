@@ -7,7 +7,54 @@ const char* const stripNames[8] = { "PIANO", "PAD", "PIANO 2", "B. PAD", "SHIMME
 const char* const actionIds[actionCount] = { "master", "layerOne", "layerTwo", "layerThree", "layerFour",
                                              "layerFive", "layerSix", "layerSeven", "layerEight",
                                              "padVolume", "nextSong", "previousSong", "padToggle",
-                                             "octaveDown", "octaveUp", "transposeDown", "transposeUp" };
+                                             "octaveDown", "octaveUp", "transposeDown", "transposeUp",
+                                             "panic", "reverb", "brightness",
+                                             "muteOne", "muteTwo", "muteThree", "muteFour",
+                                             "muteFive", "muteSix", "muteSeven", "muteEight", "ignore" };
+
+int actionLayer (const juce::String& id)
+{
+    for (int i = 0; i < 8; ++i) if (id == actionIds[i + 1]) return i;
+    return -1;
+}
+
+int actionMute (const juce::String& id)
+{
+    for (int i = 0; i < 8; ++i) if (id == actionIds[i + 20]) return i;
+    return -1;
+}
+
+bool actionIsContinuous (const juce::String& id)
+{
+    return actionLayer (id) >= 0 || id == "master" || id == "padVolume" || id == "reverb" || id == "brightness";
+}
+
+juce::String actionGroup (const juce::String& id)
+{
+    if (actionLayer (id) >= 0) return "VOLUMEN DE CADA CANAL";
+    if (actionMute (id) >= 0) return "ACTIVAR / APAGAR CANAL";
+    if (id == "master" || id == "padVolume" || id == "reverb" || id == "brightness") return "VOLUMEN Y EFECTOS";
+    if (id == "ignore") return "IGNORADOS";
+    return "BOTONES";
+}
+
+juce::String MidiBinding::controlLabel() const
+{
+    auto control = kind == "cc" ? "CC " + juce::String (number) : "Nota " + midiName (number);
+    return channel < 0 ? control : control + juce::String::fromUTF8 (" · canal ") + juce::String (channel + 1);
+}
+
+juce::String MidiEventInfo::label() const
+{
+    auto control = kind == "cc" ? "CC " + juce::String (number) + " = " + juce::String (value)
+                                : "Nota " + midiName (number) + " (" + juce::String (number) + ")";
+    return control + juce::String::fromUTF8 (" · canal ") + juce::String (channel + 1);
+}
+
+juce::String soundKey (const SoundRef& s)
+{
+    return s.kind + "|" + s.path + "|" + juce::String (s.preset);
+}
 
 juce::String builtinName (int preset)
 {
@@ -53,14 +100,17 @@ juce::String midiName (int note) { return noteName (note) + juce::String (note /
 
 juce::String actionLabel (const juce::String& id)
 {
-    for (int i = 0; i < 8; ++i)
-        if (id == actionIds[i + 1])
-            return "Capa " + juce::String (i + 1) + juce::String::fromUTF8 (" · ") + stripNames[i];
+    if (actionLayer (id) >= 0) return "Volumen " + juce::String (stripNames[actionLayer (id)]);
+    if (actionMute (id) >= 0) return "Activar / apagar " + juce::String (stripNames[actionMute (id)]);
+    if (id == "panic")        return juce::String::fromUTF8 ("Pánico (cortar todo)");
+    if (id == "reverb")       return "Reverb";
+    if (id == "brightness")   return "Brillo";
+    if (id == "ignore")       return "Ignorar (no hace nada)";
     if (id == "master")       return "Volumen general";
-    if (id == "padVolume")    return "Volumen de pad";
+    if (id == "padVolume")    return "Volumen del pad de tonalidad";
     if (id == "nextSong")     return juce::String::fromUTF8 ("Canción siguiente");
     if (id == "previousSong") return juce::String::fromUTF8 ("Canción anterior");
-    if (id == "padToggle")    return "Activar / detener pad";
+    if (id == "padToggle")    return "Activar / detener pad de tonalidad";
     if (id == "octaveDown")   return "Bajar octava";
     if (id == "octaveUp")     return "Subir octava";
     if (id == "transposeDown") return "Transponer -1";
@@ -172,9 +222,37 @@ Session loadSession()
     }
     if (s.songs.empty()) s.songs = starterSession().songs;
     s.selected = root.getProperty ("selected", "").toString();
-    if (auto* obj = root.getProperty ("assignments", {}).getDynamicObject())
+    auto readSound = [] (const juce::var& v, SoundRef fallback)
+    {
+        if (! v.isObject()) return fallback;
+        SoundRef r;
+        r.kind = v.getProperty ("kind", "").toString();
+        r.path = v.getProperty ("path", "").toString();
+        r.preset = (int) v.getProperty ("preset", 0);
+        r.name = v.getProperty ("name", "").toString();
+        if (r.kind == "builtin") r = builtinSound (r.preset);
+        return r;
+    };
+    if (auto* list = root.getProperty ("bindings", {}).getArray())
+    {
+        for (auto& b : *list)
+            s.bindings.push_back ({ b.getProperty ("kind", "cc").toString(), (int) b.getProperty ("channel", -1),
+                                    (int) b.getProperty ("number", 0), b.getProperty ("action", "ignore").toString() });
+    }
+    else if (auto* obj = root.getProperty ("assignments", {}).getDynamicObject())
+    {
+        // Version 0.12 stored only CC numbers, on any channel.
         for (auto& p : obj->getProperties())
-            s.assignments[p.name.toString()] = (int) p.value;
+            s.bindings.push_back ({ "cc", -1, (int) p.value, p.name.toString() });
+    }
+    s.keyboardChannel = juce::jlimit (-1, 15, (int) root.getProperty ("keyboardChannel", -1));
+    s.drumSound = readSound (root.getProperty ("drumSound", {}), s.drumSound);
+    s.drumChannel = juce::jlimit (0, 15, (int) root.getProperty ("drumChannel", 9));
+    s.drumVolume = juce::jlimit (0.0, 1.0, (double) root.getProperty ("drumVolume", 0.8));
+    if (auto* obj = root.getProperty ("soundOctaves", {}).getDynamicObject())
+        for (auto& p : obj->getProperties()) s.soundOctaves[p.name.toString()] = (int) p.value;
+    if (auto* hidden = root.getProperty ("hiddenSounds", {}).getArray())
+        for (auto& h : *hidden) s.hiddenSounds.addIfNotAlreadyThere (h.toString());
     s.master = juce::jlimit (0.0, 1.0, (double) root.getProperty ("master", 0.8));
     s.padVolume = juce::jlimit (0.0, 0.6, (double) root.getProperty ("padVolume", 0.18));
     s.reverb = juce::jlimit (0.0, 1.0, (double) root.getProperty ("reverb", 0.12));
@@ -216,9 +294,32 @@ bool saveSession (const Session& s)
     }
     root->setProperty ("songs", songs);
     root->setProperty ("selected", s.selected);
-    auto* assignments = new juce::DynamicObject();
-    for (auto& [id, cc] : s.assignments) assignments->setProperty (id, cc);
-    root->setProperty ("assignments", juce::var (assignments));
+    juce::Array<juce::var> bindings;
+    for (auto& b : s.bindings)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("kind", b.kind);
+        o->setProperty ("channel", b.channel);
+        o->setProperty ("number", b.number);
+        o->setProperty ("action", b.action);
+        bindings.add (juce::var (o));
+    }
+    root->setProperty ("bindings", bindings);
+    root->setProperty ("keyboardChannel", s.keyboardChannel);
+    root->setProperty ("drumChannel", s.drumChannel);
+    root->setProperty ("drumVolume", s.drumVolume);
+    auto* drum = new juce::DynamicObject();
+    drum->setProperty ("kind", s.drumSound.kind);
+    drum->setProperty ("path", s.drumSound.path);
+    drum->setProperty ("preset", s.drumSound.preset);
+    drum->setProperty ("name", s.drumSound.name);
+    root->setProperty ("drumSound", juce::var (drum));
+    auto* octaves = new juce::DynamicObject();
+    for (auto& [k, v] : s.soundOctaves) octaves->setProperty (k, v);
+    root->setProperty ("soundOctaves", juce::var (octaves));
+    juce::Array<juce::var> hidden;
+    for (auto& h : s.hiddenSounds) hidden.add (h);
+    root->setProperty ("hiddenSounds", hidden);
     root->setProperty ("master", s.master);
     root->setProperty ("padVolume", s.padVolume);
     root->setProperty ("reverb", s.reverb);

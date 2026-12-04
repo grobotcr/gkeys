@@ -60,7 +60,7 @@ MainComponent::MainComponent()
     menuButton.setTitle ("Ajustes");
     menuButton.onClick = [this] { showMenu(); };
 
-    for (auto* b : { &octaveDown, &octaveUp, &transposeDown, &transposeUp })
+    for (auto* b : { &octaveDown, &octaveUp })
     {
         b->fontSize = 22.0f;
         b->radius = 5.0f;
@@ -68,12 +68,13 @@ MainComponent::MainComponent()
     }
     octaveDown.onClick = [this] { shiftOctave (-1); };
     octaveUp.onClick = [this] { shiftOctave (1); };
-    transposeDown.onClick = [this] { shiftTranspose (-1); };
-    transposeUp.onClick = [this] { shiftTranspose (1); };
+    transposeButton.fill = juce::Colours::transparentBlack;
+    transposeButton.outline = false;
+    transposeButton.onClick = [this] { showTransposeMenu(); };
+    transposeButton.setTitle ("Transponer: elegir tono");
+    addAndMakeVisible (transposeButton);
     octaveDown.setTitle ("Bajar octava");
     octaveUp.setTitle ("Subir octava");
-    transposeDown.setTitle ("Transponer un semitono abajo");
-    transposeUp.setTitle ("Transponer un semitono arriba");
 
     padSoundButton.fontSize = 14.0f;
     padSoundButton.justification = juce::Justification::centredLeft;
@@ -192,7 +193,7 @@ MainComponent::MainComponent()
     };
     addChildComponent (notes);
 
-    engine.onControl = [this] (int cc, int value) { handleControl (cc, value); };
+    engine.onEvent = [this] (const gk::MidiEventInfo& e) { handleEvent (e); };
     engine.onStatusChanged = [this]
     {
         padSoundButton.setButtonText (engine.padStatus() == "loading" ? juce::String::fromUTF8 ("Cargando…")
@@ -209,20 +210,46 @@ MainComponent::MainComponent()
     {
         session.libraryFolders = folders;
         save();
-        library.setFolders (folders);
+        library.setFolders (folders, session.hiddenSounds);
+    };
+    libraryView.octaveFor = [this] (const gk::SoundRef& ref) { return soundOctave (ref); };
+    libraryView.onShiftOctave = [this] (const gk::SoundRef& ref, int delta)
+    {
+        const auto key = gk::soundKey (ref);
+        const int value = delta == 0 ? 0 : juce::jlimit (-4, 4, soundOctave (ref) + delta);
+        if (value == 0) session.soundOctaves.erase (key);
+        else session.soundOctaves[key] = value;
+        save();
+        pushShifts();
+    };
+    libraryView.onHide = [this] (const gk::SoundRef& ref)
+    {
+        session.hiddenSounds.addIfNotAlreadyThere (gk::soundKey (ref));
+        save();
+        library.setFolders (session.libraryFolders, session.hiddenSounds);
     };
     libraryView.onRescan = [this]
     {
         if (platform::isAndroid) platform::androidSoundsFolder().createDirectory();
-        library.setFolders (session.libraryFolders);
+        library.setFolders (session.libraryFolders, session.hiddenSounds);
     };
     libraryView.onLoad = [this] (int strip, const gk::SoundRef& ref)
     {
+        if (strip == 9)
+        {
+            session.drumSound = ref;
+            engine.setDrumSound (ref);
+            save();
+            pushShifts();
+            libraryView.setVisible (false);
+            return;
+        }
         if (strip == 8)
         {
             session.padSound = ref;
             engine.setPadSound (ref);
             save();
+            pushShifts();
             libraryView.setVisible (false);
             refresh();
             return;
@@ -239,13 +266,17 @@ MainComponent::MainComponent()
         libraryView.setVisible (false);
     };
     addChildComponent (libraryView);
-    library.setFolders (session.libraryFolders);
+    library.setFolders (session.libraryFolders, session.hiddenSounds);
     engine.setMaster (session.master);
     engine.setPadLevel (session.padVolume);
     engine.setReverb (session.reverb);
     engine.setCutoff (session.cutoff);
     engine.setPadSound (session.padSound);
+    engine.setDrumSound (session.drumSound);
+    engine.setDrumVolume (session.drumVolume);
     if (auto* song = current()) engine.loadSong (*song);
+    pushRouting();
+    pushShifts();
 
     setShowingNotes (false);
     refresh();
@@ -284,6 +315,7 @@ void MainComponent::select (int index)
     if (index < 0 || index >= (int) session.songs.size()) return;
     session.selected = session.songs[(size_t) index].id;
     engine.loadSong (session.songs[(size_t) index]);
+    pushShifts();
     save();
     refresh();
 }
@@ -331,6 +363,7 @@ void MainComponent::update (const gk::Song& song, bool reload)
             {
                 if (reload) engine.loadSong (s);
                 else engine.updateSong (s);
+                pushShifts();
             }
         }
     save();
@@ -406,54 +439,159 @@ void MainComponent::setShowingNotes (bool show)
     refresh();
 }
 
-void MainComponent::handleControl (int cc, int value)
+int MainComponent::soundOctave (const gk::SoundRef& ref) const
 {
-    if (learning.isNotEmpty())
+    auto it = session.soundOctaves.find (gk::soundKey (ref));
+    return it == session.soundOctaves.end() ? 0 : it->second;
+}
+
+void MainComponent::pushShifts()
+{
+    std::array<int, 8> layers {};
+    if (auto* song = current())
+        for (int i = 0; i < 8; ++i) layers[(size_t) i] = soundOctave (song->layers[(size_t) i].sound);
+    engine.setSoundShifts (layers, soundOctave (session.padSound), soundOctave (session.drumSound));
+}
+
+void MainComponent::pushRouting()
+{
+    std::set<int> notes;
+    for (auto& b : session.bindings)
+        if (b.kind == "note") notes.insert ((b.channel < 0 ? 16 : b.channel) * 128 + b.number);
+    engine.setRouting (notes, learning.isNotEmpty() || detectingDrums, session.keyboardChannel, session.drumChannel);
+}
+
+void MainComponent::transposeTo (int key)
+{
+    if (auto* song = current())
     {
-        for (auto it = session.assignments.begin(); it != session.assignments.end();)
-            it = it->second == cc ? session.assignments.erase (it) : std::next (it);
-        session.assignments[learning] = cc;
-        learning = {};
+        auto copy = *song;
+        int delta = ((key - copy.key) % 12 + 12) % 12;
+        if (delta > 6) delta -= 12;
+        copy.transpose = delta;
+        update (copy, false);
+    }
+}
+
+void MainComponent::showTransposeMenu()
+{
+    auto* song = current();
+    if (song == nullptr) return;
+    const int songKey = song->key;
+    const int sounding = ((songKey + song->transpose) % 12 + 12) % 12;
+
+    struct Menu : juce::Component
+    {
+        juce::OwnedArray<FlatButton> keys;
+        FlatButton original;
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (GK::panel);
+            GK::label (g, "TONO EN QUE QUIERES QUE SUENE", getLocalBounds().reduced (16, 12).withHeight (16));
+        }
+    };
+    auto menu = std::make_unique<Menu>();
+    juce::Component::SafePointer<MainComponent> safe (this);
+    for (int k = 0; k < 12; ++k)
+    {
+        auto* b = menu->keys.add (new FlatButton (gk::noteName (k) + (k == songKey ? juce::String::fromUTF8 ("\nORIG.") : juce::String())));
+        b->fontSize = k == songKey ? 12.0f : 18.0f;
+        b->fill = k == sounding ? GK::accent : juce::Colour (0xff333333);
+        b->ink = k == sounding ? GK::onAccent : (k == songKey ? GK::accent : GK::text);
+        b->setBounds (16 + (k % 6) * 64, 40 + (k / 6) * 56, 58, 50);
+        b->onClick = [safe, k, b]
+        {
+            if (safe != nullptr) safe->transposeTo (k);
+            if (auto* box = b->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+        };
+        menu->addAndMakeVisible (b);
+    }
+    menu->original.setButtonText (juce::String::fromUTF8 ("Volver al tono original (") + gk::noteName (songKey) + ")");
+    menu->original.setBounds (16, 40 + 2 * 56 + 4, 6 * 64 - 6, 44);
+    auto* originalButton = &menu->original;
+    menu->original.onClick = [safe, songKey, originalButton]
+    {
+        if (safe != nullptr) safe->transposeTo (songKey);
+        if (auto* box = originalButton->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+    };
+    menu->addAndMakeVisible (menu->original);
+    menu->setSize (16 * 2 + 6 * 64 - 6, 40 + 2 * 56 + 4 + 44 + 16);
+    juce::CallOutBox::launchAsynchronously (std::move (menu), transposeButton.getScreenBounds(), nullptr);
+}
+
+void MainComponent::handleEvent (const gk::MidiEventInfo& e)
+{
+    lastEvent = e.label();
+    if (detectingDrums)
+    {
+        if (e.kind != "note" || e.value == 0) return;
+        detectingDrums = false;
+        session.drumChannel = e.channel;
         save();
+        pushRouting();
         return;
     }
-    juce::String action;
-    for (auto& [id, assigned] : session.assignments)
-        if (assigned == cc) action = id;
-    if (action.isEmpty()) return;
-
-    const double amount = value / 127.0;
-    if (action == "master") { session.master = amount; master.setValue (amount); engine.setMaster (amount); save(); repaint(); return; }
-    if (action == "padVolume")
+    if (learning.isNotEmpty())
     {
-        session.padVolume = amount * 0.6;
-        padLevel.setValue (session.padVolume);
-        engine.setPadLevel (session.padVolume);
+        if (e.kind == "note" && e.value == 0) return;
+        auto& list = session.bindings;
+        list.erase (std::remove_if (list.begin(), list.end(), [&] (const gk::MidiBinding& b)
+        {
+            return b.matches (e.kind, e.channel, e.number) || (learning != "ignore" && b.action == learning);
+        }), list.end());
+        list.push_back ({ e.kind, e.channel, e.number, learning });
+        learning = {};
+        save();
+        pushRouting();
+        return;
+    }
+
+    const gk::MidiBinding* binding = nullptr;
+    for (auto& b : session.bindings)
+        if (b.matches (e.kind, e.channel, e.number)) { binding = &b; break; }
+    if (binding == nullptr) return;
+    const auto action = binding->action;
+    const double amount = e.value / 127.0;
+
+    if (gk::actionIsContinuous (action))
+    {
+        if (action == "master") { session.master = amount; master.setValue (amount); engine.setMaster (amount); }
+        else if (action == "padVolume") { session.padVolume = amount * 0.6; padLevel.setValue (session.padVolume); engine.setPadLevel (session.padVolume); }
+        else if (action == "reverb") { session.reverb = amount; reverb.setValue (amount); engine.setReverb (amount); }
+        else if (action == "brightness") { session.cutoff = 500.0 + amount * 17500.0; brightness.setValue (session.cutoff); engine.setCutoff (session.cutoff); }
+        else if (const int layer = gk::actionLayer (action); layer >= 0)
+        {
+            if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) layer].volume = amount; update (copy, false); }
+            return;
+        }
         save();
         repaint();
         return;
     }
-    for (int i = 0; i < 8; ++i)
-        if (action == gk::actionIds[i + 1])
+
+    // Buttons act once per press.
+    const int key = (e.kind == "note" ? 10000 : 0) + e.channel * 128 + e.number;
+    const bool pressed = e.kind == "note" ? e.value > 0 : e.value >= 64;
+    if (! pressed) { heldButtons.erase (key); return; }
+    if (e.kind == "cc" && heldButtons.count (key) > 0) return;
+    if (e.kind == "cc") heldButtons.insert (key);
+
+    if (action == "nextSong") step (1);
+    else if (action == "previousSong") step (-1);
+    else if (action == "padToggle") togglePad (current() != nullptr ? current()->key : 0);
+    else if (action == "octaveDown") shiftOctave (-1);
+    else if (action == "octaveUp") shiftOctave (1);
+    else if (action == "transposeDown") shiftTranspose (-1);
+    else if (action == "transposeUp") shiftTranspose (1);
+    else if (action == "panic") { padKey = -1; engine.panic(); refresh(); }
+    else if (const int layer = gk::actionMute (action); layer >= 0)
+    {
+        if (auto* song = current())
         {
-            if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].volume = amount; update (copy, false); }
-            return;
+            auto copy = *song;
+            copy.layers[(size_t) layer].muted = ! copy.layers[(size_t) layer].muted;
+            update (copy, false);
         }
-    // Buttons: act once per press.
-    if (value >= 64 && heldButtons.count (cc) == 0)
-    {
-        heldButtons.insert (cc);
-        if (action == "nextSong") step (1);
-        else if (action == "previousSong") step (-1);
-        else if (action == "padToggle") togglePad (current() != nullptr ? current()->key : 0);
-        else if (action == "octaveDown") shiftOctave (-1);
-        else if (action == "octaveUp") shiftOctave (1);
-        else if (action == "transposeDown") shiftTranspose (-1);
-        else if (action == "transposeUp") shiftTranspose (1);
-    }
-    else if (value < 64)
-    {
-        heldButtons.erase (cc);
     }
 }
 
@@ -469,6 +607,7 @@ void MainComponent::showMenu()
 {
     juce::PopupMenu menu;
     menu.addItem (4, juce::String::fromUTF8 ("Biblioteca de sonidos…"));
+    menu.addItem (5, "Restaurar sonidos quitados", ! session.hiddenSounds.isEmpty());
     menu.addItem (1, juce::String::fromUTF8 ("Salida de audio…"));
     menu.addItem (2, juce::String::fromUTF8 ("Controles MIDI…"));
     menu.addItem (3, juce::String::fromUTF8 ("Editar canción y sonidos…"), current() != nullptr);
@@ -478,6 +617,12 @@ void MainComponent::showMenu()
         if (r == 2) openMidiLearn();
         if (r == 3) openEditor();
         if (r == 4) openLibrary (0);
+        if (r == 5)
+        {
+            session.hiddenSounds.clear();
+            save();
+            library.setFolders (session.libraryFolders, session.hiddenSounds);
+        }
     });
 }
 
@@ -490,16 +635,41 @@ void MainComponent::openAudioSettings()
 
 void MainComponent::openMidiLearn()
 {
+    juce::Component::SafePointer<MainComponent> safe (this);
+    static const gk::Session empty;
     MidiLearnPanel::Host host;
-    host.assignment = [this] (const juce::String& id)
+    host.session = [safe]() -> const gk::Session& { return safe != nullptr ? safe->session : empty; };
+    host.learning = [safe] { return safe != nullptr ? safe->learning : juce::String(); };
+    host.detectingDrums = [safe] { return safe != nullptr && safe->detectingDrums; };
+    host.lastEvent = [safe] { return safe != nullptr ? safe->lastEvent : juce::String(); };
+    host.midiInputs = [safe] { return safe != nullptr ? safe->engine.midiInputCount() : 0; };
+    host.begin = [safe] (const juce::String& id)
     {
-        auto it = session.assignments.find (id);
-        return it == session.assignments.end() ? -1 : it->second;
+        if (safe == nullptr) return;
+        safe->learning = id;
+        safe->detectingDrums = false;
+        safe->pushRouting();
     };
-    host.learning = [this] { return learning; };
-    host.begin = [this] (const juce::String& id) { learning = id; };
-    host.clear = [this] (const juce::String& id) { session.assignments.erase (id); save(); };
-    host.midiInputs = [this] { return engine.midiInputCount(); };
+    host.clear = [safe] (const juce::String& id)
+    {
+        if (safe == nullptr) return;
+        auto& list = safe->session.bindings;
+        list.erase (std::remove_if (list.begin(), list.end(), [&id] (const gk::MidiBinding& b) { return b.action == id; }), list.end());
+        safe->save();
+        safe->pushRouting();
+    };
+    host.removeBinding = [safe] (int index)
+    {
+        if (safe == nullptr || index < 0 || index >= (int) safe->session.bindings.size()) return;
+        safe->session.bindings.erase (safe->session.bindings.begin() + index);
+        safe->save();
+        safe->pushRouting();
+    };
+    host.setKeyboardChannel = [safe] (int ch) { if (safe != nullptr) { safe->session.keyboardChannel = ch; safe->save(); safe->pushRouting(); } };
+    host.setDrumChannel = [safe] (int ch) { if (safe != nullptr) { safe->session.drumChannel = ch; safe->save(); safe->pushRouting(); } };
+    host.detectDrumChannel = [safe] { if (safe != nullptr) { safe->learning = {}; safe->detectingDrums = true; safe->pushRouting(); } };
+    host.setDrumVolume = [safe] (double v) { if (safe != nullptr) { safe->session.drumVolume = v; safe->engine.setDrumVolume (v); safe->save(); } };
+    host.chooseDrumSound = [safe] { if (safe != nullptr) safe->openLibrary (9); };
     openDialog ("Controles MIDI", new MidiLearnPanel (host), this);
 }
 
@@ -523,7 +693,8 @@ void MainComponent::openLibrary (int strip)
 {
     auto* song = current();
     libraryView.setBounds (getLocalBounds());
-    if (strip == 8) libraryView.open (8, session.padSound);
+    if (strip == 9) libraryView.open (9, session.drumSound);
+    else if (strip == 8) libraryView.open (8, session.padSound);
     else libraryView.open (strip, song != nullptr ? song->layers[(size_t) strip].sound : gk::SoundRef());
 }
 
@@ -547,11 +718,9 @@ void MainComponent::resized()
         octaveBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
         t.removeFromLeft (6);
         transposeBox = t.removeFromLeft (150).withSizeKeepingCentre (150, 52);
-        for (auto [box, down, up] : { std::tuple (octaveBox, &octaveDown, &octaveUp), std::tuple (transposeBox, &transposeDown, &transposeUp) })
-        {
-            down->setBounds (box.reduced (4).removeFromLeft (38));
-            up->setBounds (box.reduced (4).removeFromRight (38));
-        }
+        octaveDown.setBounds (octaveBox.reduced (4).removeFromLeft (38));
+        octaveUp.setBounds (octaveBox.reduced (4).removeFromRight (38));
+        transposeButton.setBounds (transposeBox);
 
         menuButton.setBounds (t.removeFromRight (44).withSizeKeepingCentre (44, 44));
         t.removeFromRight (8);
@@ -656,7 +825,30 @@ void MainComponent::paint (juce::Graphics& g)
         g.drawText (value > 0 ? "+" + juce::String (value) : juce::String (value), middle.withTrimmedTop (18), juce::Justification::centred);
     };
     shiftBox (octaveBox, "OCTAVA", song != nullptr ? song->octave : 0);
-    shiftBox (transposeBox, "TRANSP.", song != nullptr ? song->transpose : 0);
+    {
+        const int shift = song != nullptr ? song->transpose : 0;
+        const int sounding = song != nullptr ? ((song->key + shift) % 12 + 12) % 12 : 0;
+        g.setColour (GK::ground);
+        g.fillRoundedRectangle (transposeBox.toFloat(), 6.0f);
+        if (shift != 0)
+        {
+            g.setColour (GK::warn.withAlpha (0.6f));
+            g.drawRoundedRectangle (transposeBox.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        }
+        GK::label (g, "TRANSPOSE", transposeBox.withHeight (20).withTrimmedTop (5), juce::Justification::centred);
+        auto valueArea = transposeBox.withTrimmedTop (18);
+        g.setColour (shift == 0 ? GK::text : GK::warn);
+        g.setFont (GK::font (24.0f, true));
+        const auto keyText = gk::noteName (sounding) + (shift == 0 ? juce::String() : (shift > 0 ? "  +" : "  ") + juce::String (shift));
+        g.drawText (keyText, valueArea.withTrimmedRight (20), juce::Justification::centred);
+        juce::Path chevron;
+        const float cx = (float) transposeBox.getRight() - 16.0f, cy = (float) valueArea.getCentreY();
+        chevron.startNewSubPath (cx - 4.0f, cy - 2.0f);
+        chevron.lineTo (cx, cy + 2.0f);
+        chevron.lineTo (cx + 4.0f, cy - 2.0f);
+        g.setColour (GK::muted);
+        g.strokePath (chevron, juce::PathStrokeType (1.8f));
+    }
 
     auto seg = mixTab.getBounds().getUnion (notesTab.getBounds()).expanded (3);
     g.setColour (GK::ground);

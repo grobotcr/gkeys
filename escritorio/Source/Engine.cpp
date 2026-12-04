@@ -73,7 +73,7 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
 {
     if (slot < 8 && requested[(size_t) slot] == ref && (sources[(size_t) slot] != nullptr || status[(size_t) slot] == "loading"))
         return;
-    if (slot == 9 && requested[9] == ref) return;
+    if ((slot == 9 || slot == 10) && requested[(size_t) slot] == ref) return;
     requested[(size_t) slot] = ref;
     const int gen = ++generation[(size_t) slot];
     if (slot < 8) status[(size_t) slot] = "loading";
@@ -98,6 +98,17 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
 void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, const juce::String& error)
 {
     if (gen != generation[(size_t) slot]) return; // a newer request replaced this one
+    if (slot == 10)
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        if (drums != nullptr)
+        {
+            drums->allNotesOff (false);
+            retired.push_back (std::move (drums));
+        }
+        drums = std::move (source);
+        return;
+    }
     if (slot == 9)
     {
         padState = source != nullptr ? juce::String() : error;
@@ -112,9 +123,10 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
             drone = std::move (source);
             if (droneNote >= 0) // keep the pad sounding on the new sound
             {
-                drone->noteOn (droneNote, 82.0f / 127.0f);
-                drone->noteOn (droneNote + 7, 40.0f / 127.0f);
-                drone->noteOn (droneNote + 12, 53.0f / 127.0f);
+                const int base = droneNote + padShift * 12;
+                drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
+                drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
+                drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
             }
         }
         if (onStatusChanged) onStatusChanged();
@@ -147,6 +159,56 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
 
 void Engine::setPadSound (const gk::SoundRef& ref) { requestSound (9, ref); }
 
+void Engine::setDrumSound (const gk::SoundRef& ref)
+{
+    if (ref.kind.isEmpty())
+    {
+        requested[10] = ref;
+        ++generation[10];
+        std::unique_ptr<LayerSource> old;
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            old = std::move (drums);
+        }
+        return;
+    }
+    requestSound (10, ref);
+}
+
+void Engine::setDrumVolume (double v) { drumLevel = (float) v; }
+
+void Engine::setRouting (std::set<int> notes, bool isLearning, int keyboard, int drum)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    boundNotes = std::move (notes);
+    learning = isLearning;
+    keyboardChannel = keyboard;
+    drumChannel = drum;
+}
+
+void Engine::setSoundShifts (std::array<int, 8> layers, int pad, int drum)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    soundShifts = layers;
+    drumShift = drum;
+    if (pad != padShift && drone != nullptr && droneNote >= 0)
+    {
+        for (int offset : { 0, 7, 12 }) drone->noteOff (juce::jlimit (0, 127, droneNote + padShift * 12 + offset));
+        const int base = droneNote + pad * 12;
+        drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
+        drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
+        drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
+    }
+    padShift = pad;
+}
+
+void Engine::post (const juce::String& kind, int channel, int number, int value)
+{
+    gk::MidiEventInfo e { kind, channel, number, value };
+    auto stillAlive = alive;
+    juce::MessageManager::callAsync ([this, e, stillAlive] { if (stillAlive->load() && onEvent) onEvent (e); });
+}
+
 void Engine::auditionSound (const gk::SoundRef& ref)
 {
     requestSound (8, ref);
@@ -176,13 +238,14 @@ void Engine::setDrone (int midiNote)
     const juce::SpinLock::ScopedLockType sl (lock);
     if (drone == nullptr) return;
     if (droneNote >= 0)
-        for (int offset : { 0, 7, 12 }) drone->noteOff (droneNote + offset);
+        for (int offset : { 0, 7, 12 }) drone->noteOff (juce::jlimit (0, 127, droneNote + padShift * 12 + offset));
     droneNote = midiNote;
     if (droneNote >= 0)
     {
-        drone->noteOn (droneNote, 82.0f / 127.0f);
-        drone->noteOn (droneNote + 7, 40.0f / 127.0f);
-        drone->noteOn (droneNote + 12, 53.0f / 127.0f);
+        const int base = droneNote + padShift * 12;
+        drone->noteOn (juce::jlimit (0, 127, base), 82.0f / 127.0f);
+        drone->noteOn (juce::jlimit (0, 127, base + 7), 40.0f / 127.0f);
+        drone->noteOn (juce::jlimit (0, 127, base + 12), 53.0f / 127.0f);
     }
 }
 
@@ -192,6 +255,7 @@ void Engine::panic()
     for (auto& s : sources) if (s != nullptr) s->allNotesOff (true);
     for (auto& s : retired) s->allNotesOff (true);
     if (drone != nullptr) drone->allNotesOff (true);
+    if (drums != nullptr) drums->allNotesOff (true);
     droneNote = -1;
 }
 
@@ -207,6 +271,7 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessag
 
 void Engine::handle (const juce::MidiMessage& m)
 {
+    const int ch = juce::jlimit (0, 15, m.getChannel() - 1);
     if (m.isController())
     {
         const int cc = m.getControllerNumber(), value = m.getControllerValue();
@@ -217,41 +282,66 @@ void Engine::handle (const juce::MidiMessage& m)
         }
         else if (cc != 0 && cc != 32 && cc != 120 && cc != 123)
         {
-            juce::MessageManager::callAsync ([this, cc, value] { if (onControl) onControl (cc, value); });
+            post ("cc", ch, cc, value);
         }
         return;
     }
 
-    const juce::SpinLock::ScopedLockType sl (lock);
-    if (! hasSong) return;
+    if (m.isNoteOn() || m.isNoteOff())
+    {
+        const int note = m.getNoteNumber();
+        const bool on = m.isNoteOn();
+        const int velocity = on ? juce::jmax (1, (int) m.getVelocity()) : 0;
+        bool forward = false;
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            if (learning || boundNotes.count (ch * 128 + note) > 0 || boundNotes.count (16 * 128 + note) > 0)
+            {
+                forward = true; // an assigned control: it does not play
+            }
+            else if (ch == drumChannel)
+            {
+                // Percussion pads never play the piano.
+                if (drums != nullptr)
+                {
+                    const int played = juce::jlimit (0, 127, note + drumShift * 12);
+                    if (on) drums->noteOn (played, m.getFloatVelocity());
+                    else drums->noteOff (played);
+                }
+                forward = on;
+            }
+            else if (on)
+            {
+                if ((keyboardChannel < 0 || keyboardChannel == ch) && hasSong)
+                {
+                    noteShift[(size_t) note] = song.octave * 12 + song.transpose;
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        auto& layer = song.layers[(size_t) i];
+                        auto& source = sources[(size_t) i];
+                        if (source == nullptr || layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
+                        const int played = note + noteShift[(size_t) note] + layer.transpose + soundShifts[(size_t) i] * 12;
+                        if (played >= 0 && played <= 127) source->noteOn (played, m.getFloatVelocity());
+                    }
+                }
+                forward = true; // shown in the MIDI monitor
+            }
+            else if (hasSong)
+            {
+                for (int i = 0; i < 8; ++i)
+                {
+                    const int played = note + noteShift[(size_t) note] + song.layers[(size_t) i].transpose + soundShifts[(size_t) i] * 12;
+                    if (played >= 0 && played <= 127 && sources[(size_t) i] != nullptr) sources[(size_t) i]->noteOff (played);
+                }
+            }
+        }
+        if (forward) post ("note", ch, note, velocity);
+        return;
+    }
 
-    if (m.isNoteOn())
+    if (m.isPitchWheel())
     {
-        const int note = m.getNoteNumber();
-        const int shift = song.octave * 12 + song.transpose;
-        noteShift[(size_t) note] = shift;
-        for (int i = 0; i < 8; ++i)
-        {
-            auto& layer = song.layers[(size_t) i];
-            auto& source = sources[(size_t) i];
-            if (source == nullptr || layer.muted || layer.volume <= 0.0 || note < layer.lowKey || note > layer.highKey) continue;
-            const int played = note + shift + layer.transpose;
-            if (played >= 0 && played <= 127) source->noteOn (played, m.getFloatVelocity());
-        }
-    }
-    else if (m.isNoteOff())
-    {
-        const int note = m.getNoteNumber();
-        const int shift = noteShift[(size_t) note]; // the same shift as its note-on, even if it changed since
-        for (int i = 0; i < 8; ++i)
-        {
-            const int played = note + shift + song.layers[(size_t) i].transpose;
-            if (played < 0 || played > 127) continue;
-            if (sources[(size_t) i] != nullptr) sources[(size_t) i]->noteOff (played);
-        }
-    }
-    else if (m.isPitchWheel())
-    {
+        const juce::SpinLock::ScopedLockType sl (lock);
         for (int i = 0; i < 8; ++i)
             if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setPitchBend (m.getPitchWheelValue());
     }
@@ -270,6 +360,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
     for (auto& s : retired) s->prepare (sampleRate, blockSize);
     if (drone != nullptr) drone->prepare (sampleRate, blockSize);
+    if (drums != nullptr) drums->prepare (sampleRate, blockSize);
     reverb.setSampleRate (sampleRate);
     reverb.reset();
     lowL.reset();
@@ -329,6 +420,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
             }
             for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
             if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);
+            if (drums != nullptr) drums->renderAdd (l, r, n, drumLevel.load());
             if (drone != nullptr) drone->renderAdd (dl, dr, n, 1.0f);
         }
         if (appliedCutoff < 17999.0f)

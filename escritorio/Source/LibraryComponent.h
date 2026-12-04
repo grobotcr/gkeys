@@ -17,6 +17,9 @@ public:
     std::function<void()> onClose;
     std::function<void (const juce::StringArray&)> onFoldersChanged;
     std::function<void()> onRescan;
+    std::function<int (const gk::SoundRef&)> octaveFor;               // per-sound octave correction
+    std::function<void (const gk::SoundRef&, int delta)> onShiftOctave; // delta 0 = back to original
+    std::function<void (const gk::SoundRef&)> onHide;                 // remove from the library
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -27,6 +30,8 @@ private:
     void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool selected) override;
     void selectedRowsChanged (int row) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override;
+    void showSoundMenu (const LibraryEntry&);
 
     void applyFilter();
     void styleChips();
@@ -42,10 +47,11 @@ private:
     gk::SoundRef selectedRef;
 
     FlatButton back { juce::String::fromUTF8 ("Escenario") }, addFolder { "+ Agregar carpeta" },
-               importFile { juce::String::fromUTF8 ("Importar archivo…") }, listen { "Escuchar" }, load;
+               importFile { juce::String::fromUTF8 ("Importar archivo…") }, listen { "Escuchar" }, load,
+               octaveDown { "-" }, octaveUp { "+" }, hideButton { juce::String::fromUTF8 ("Opciones del sonido…") };
     juce::TextEditor search;
     juce::OwnedArray<FlatButton> categoryButtons, formatButtons, stripButtons;
     juce::ListBox list { "sonidos", this };
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> searchBox, header, categoriesPanel, formatsPanel, foldersPanel, listPanel, detailPanel, listHeader;
+    juce::Rectangle<int> octaveRow, searchBox, header, categoriesPanel, formatsPanel, foldersPanel, listPanel, detailPanel, listHeader;
 };

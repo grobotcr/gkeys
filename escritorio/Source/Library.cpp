@@ -1,5 +1,6 @@
 #include "Library.h"
 #include <juce_events/juce_events.h>
+#include <algorithm>
 #include <map>
 
 Library::Library() : juce::Thread ("G-KEYS biblioteca") {}
@@ -10,12 +11,13 @@ Library::~Library()
     stopThread (4000);
 }
 
-void Library::setFolders (const juce::StringArray& f)
+void Library::setFolders (const juce::StringArray& f, const juce::StringArray& hidden)
 {
     stopThread (4000);
     {
         const juce::ScopedLock sl (lock);
         folders = f;
+        hiddenKeys = hidden;
     }
     startThread (juce::Thread::Priority::low);
 }
@@ -34,6 +36,7 @@ juce::String Library::guessCategory (const juce::String& text)
         for (auto* w : words) if (t.contains (juce::String::fromUTF8 (w))) return true;
         return false;
     };
+    if (any ({ "drum", "kit", "perc", "batería", "bateria", "808", "909" })) return juce::String::fromUTF8 ("Percusión");
     if (any ({ "rhodes", "wurli", "e-piano", "epiano", "electric", "eléctrico", " ep", "organ", "órgano", "organo", "clav", "keys", "dx" })) return "Keys";
     if (any ({ "piano", "grand", "upright", "felt" })) return "Pianos";
     if (any ({ "pad", "ambient", "ambiente", "atmos", "shimmer", "swell", "drone", "texture" })) return "Pads";
@@ -44,11 +47,21 @@ juce::String Library::guessCategory (const juce::String& text)
 
 void Library::run()
 {
-    juce::StringArray roots;
+    juce::StringArray roots, hidden;
     {
         const juce::ScopedLock sl (lock);
         roots = folders;
+        hidden = hiddenKeys;
     }
+    // The same file in two folders (same name and size) is listed once.
+    std::map<juce::String, bool> seenFiles;
+    auto firstTime = [&seenFiles] (const juce::File& f)
+    {
+        const auto signature = f.getFileName().toLowerCase() + "#" + juce::String (f.getSize());
+        if (seenFiles[signature]) return false;
+        seenFiles[signature] = true;
+        return true;
+    };
 
     std::vector<LibraryEntry> result;
     for (int i = 0; i < gk::builtinCount; ++i)
@@ -79,6 +92,7 @@ void Library::run()
 
             if (file.hasFileExtension ("sf2"))
             {
+                if (! firstTime (file)) continue;
                 auto presets = sources::readSf2Presets (file);
                 for (auto& p : presets)
                 {
@@ -88,7 +102,7 @@ void Library::run()
                     e.ref.preset = p.bank * 128 + p.program;
                     e.ref.name = presets.size() == 1 ? file.getFileNameWithoutExtension()
                                                      : file.getFileNameWithoutExtension() + juce::String::fromUTF8 (" · ") + p.name;
-                    e.category = guessCategory (e.ref.name);
+                    e.category = p.bank >= 128 ? juce::String::fromUTF8 ("Percusión") : guessCategory (e.ref.name);
                     e.source = display;
                     e.bytes = file.getSize();
                     e.note = presets.size() == 1 ? juce::String ("Banco SF2.")
@@ -99,6 +113,7 @@ void Library::run()
             else if (file.hasFileExtension ("sfz"))
             {
                 folderHasSfz[folderKey] = true;
+                if (! firstTime (file)) continue;
                 juce::String error;
                 std::vector<juce::File> samples;
                 auto zones = sources::parseSfz (file, error, &samples);
@@ -148,7 +163,11 @@ void Library::run()
         }
     }
 
-    std::stable_sort (result.begin() + gk::builtinCount, result.end(),
+    result.erase (std::remove_if (result.begin(), result.end(),
+                                  [&hidden] (const LibraryEntry& e) { return hidden.contains (gk::soundKey (e.ref)); }),
+                  result.end());
+    const auto builtins = std::count_if (result.begin(), result.end(), [] (const LibraryEntry& e) { return e.ref.kind == "builtin"; });
+    std::stable_sort (result.begin() + builtins, result.end(),
                       [] (const LibraryEntry& a, const LibraryEntry& b) { return a.ref.name.compareNatural (b.ref.name) < 0; });
     {
         const juce::ScopedLock sl (lock);

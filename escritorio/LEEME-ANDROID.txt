@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.12
+G-KEYS PARA TABLET ANDROID · prueba 0.13
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -29,9 +29,29 @@ ACTUALIZAR
 Instala el nuevo G-KEYS.apk encima del anterior: tus canciones se conservan.
 
 OCTAVA, TRANSPOSICIÓN Y PAD
-- Arriba están OCTAVA (- / +, de -3 a +3) y TRANSP. (- / +, de -12 a +12 semitonos).
-  Se guardan por canción y se ponen en naranja cuando no están en cero.
-  También se pueden asignar a botones del teclado en Controles MIDI.
+- Arriba está OCTAVA (- / +, de -3 a +3) y TRANSPOSE. Toca TRANSPOSE y se abre
+  un menú con los 12 tonos: elige el tono en que quieres que suene la canción.
+  El tono original aparece marcado y hay un botón para volver a él.
+  Se guardan por canción y se ponen en naranja cuando no están en el original.
+  Subir/bajar transposición también se pueden asignar a botones del teclado en Controles MIDI.
 - Pad de tonalidad: toca el nombre del sonido del pad para elegir cualquier
   sonido de la biblioteca (por ejemplo un pad o atmósfera propia). El pad queda
   sonando fijo en la nota que elijas mientras tocas el piano.
+
+NOVEDADES 0.13
+- Quitar sonidos: en la biblioteca, mantén presionado sobre un sonido > "Quitar de la
+  biblioteca" (o "Opciones del sonido…" en el panel de detalle). Si lo importaste
+  a la carpeta de G-KEYS se borra; si está en otra carpeta solo se oculta.
+  Menú (☰) > "Restaurar sonidos quitados" los vuelve a mostrar.
+- Duplicados: si el mismo SF2 está dos veces (mismo nombre o mismo archivo),
+  la biblioteca muestra uno solo.
+- OCTAVA DEL SONIDO: si un SF2 suena muy grave, súbele la octava en el panel de
+  detalle de la biblioteca. Se recuerda para ese sonido en todas las canciones.
+- Controles MIDI (menú ☰): arriba verás en vivo qué envía cada botón o pad del
+  Oxygen. Puedes asignar cualquier control (CC o nota, con su canal) a 28
+  acciones, o ponerlo en "Ignorar" para que el botón Play/Stop o los pads no
+  toquen el piano. TECLADO: elige el canal del teclado para que solo ese canal
+  toque los sonidos.
+- PADS DE PERCUSIÓN: elige un SF2 de batería General MIDI, el canal de los pads
+  (10 por defecto, o "Detectar canal" y toca un pad) y su volumen. Las notas de
+  ese canal suenan con la batería y nunca con el piano.

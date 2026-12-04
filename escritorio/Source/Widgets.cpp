@@ -64,7 +64,7 @@ void FlatButton::paintButton (juce::Graphics& g, bool over, bool down)
     if (decorate) decorate (g, r);
     g.setColour (ink);
     g.setFont (GK::font (fontSize, bold));
-    g.drawText (getButtonText(), getLocalBounds().reduced (textInset, 0), justification, true);
+    g.drawFittedText (getButtonText(), getLocalBounds().reduced (textInset, 0), justification, 2, 1.0f);
 }
 
 // MARK: - Fader

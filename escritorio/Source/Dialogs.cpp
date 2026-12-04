@@ -150,85 +150,222 @@ void SongEditor::resized()
 
 // MARK: - MidiLearnPanel
 
+static const char* const actionGroups[] = { "BOTONES", "VOLUMEN Y EFECTOS", "VOLUMEN DE CADA CANAL", "ACTIVAR / APAGAR CANAL" };
+
 MidiLearnPanel::MidiLearnPanel (Host h) : host (std::move (h))
 {
-    for (int i = 0; i < gk::actionCount; ++i)
+    for (auto* group : actionGroups)
+        for (int i = 0; i < gk::actionCount; ++i)
+            if (gk::actionGroup (gk::actionIds[i]) == group) actions.add (gk::actionIds[i]);
+
+    auto styleCombo = [] (juce::ComboBox& c)
     {
-        const juce::String id = gk::actionIds[i];
+        c.setColour (juce::ComboBox::backgroundColourId, GK::raised);
+        c.setColour (juce::ComboBox::textColourId, GK::text);
+        c.setColour (juce::ComboBox::outlineColourId, GK::line);
+    };
+    keyboardChannel.addItem ("Todos los canales", 1);
+    for (int c = 0; c < 16; ++c) keyboardChannel.addItem ("Canal " + juce::String (c + 1), c + 2);
+    keyboardChannel.onChange = [this] { host.setKeyboardChannel (keyboardChannel.getSelectedId() - 2); };
+    for (int c = 0; c < 16; ++c) drumChannel.addItem ("Canal " + juce::String (c + 1), c + 1);
+    drumChannel.onChange = [this] { host.setDrumChannel (drumChannel.getSelectedId() - 1); };
+    styleCombo (keyboardChannel);
+    styleCombo (drumChannel);
+    drumVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    drumVolume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    drumVolume.setRange (0.0, 1.0, 0.01);
+    drumVolume.setColour (juce::Slider::trackColourId, GK::warn);
+    drumVolume.onValueChange = [this] { host.setDrumVolume (drumVolume.getValue()); };
+    drumSound.justification = juce::Justification::centredLeft;
+    drumSound.textInset = 12;
+    drumSound.onClick = [this] { host.chooseDrumSound(); };
+    detect.onClick = [this] { if (host.detectingDrums()) host.begin ({}); else host.detectDrumChannel(); refresh(); };
+    ignoreButton.onClick = [this] { host.begin (host.learning() == "ignore" ? juce::String() : juce::String ("ignore")); refresh(); };
+    for (auto* c : { (juce::Component*) &keyboardChannel, (juce::Component*) &drumChannel, (juce::Component*) &drumVolume,
+                     (juce::Component*) &drumSound, (juce::Component*) &detect, (juce::Component*) &ignoreButton })
+        content.addAndMakeVisible (c);
+
+    for (auto& id : actions)
+    {
         auto* a = assign.add (new FlatButton ("Asignar"));
         a->fontSize = 13.0f;
-        a->onClick = [this, id] { host.begin (id); refresh(); };
-        addAndMakeVisible (a);
-        auto* x = remove.add (new FlatButton ("Quitar"));
+        a->onClick = [this, id] { host.begin (host.learning() == id ? juce::String() : id); refresh(); };
+        content.addAndMakeVisible (a);
+        auto* x = clearButtons.add (new FlatButton ("Quitar"));
         x->fontSize = 13.0f;
         x->fill = GK::well;
         x->ink = GK::muted;
         x->onClick = [this, id] { host.clear (id); refresh(); };
-        addAndMakeVisible (x);
+        content.addChildComponent (x);
     }
-    setSize (560, 120 + gk::actionCount * 46);
+    viewport.setViewedComponent (&content, false);
+    viewport.setScrollBarsShown (true, false);
+    addAndMakeVisible (viewport);
+    setSize (640, 700);
     refresh();
-    startTimerHz (5);
+    startTimerHz (6);
+}
+
+MidiLearnPanel::~MidiLearnPanel()
+{
+    stopTimer();
+    if (host.begin) host.begin ({}); // closing the panel stops any learning
+}
+
+void MidiLearnPanel::paint (juce::Graphics& g) { g.fillAll (GK::panel); }
+
+void MidiLearnPanel::resized()
+{
+    viewport.setBounds (getLocalBounds());
+    layout();
 }
 
 void MidiLearnPanel::refresh()
 {
+    const auto& session = host.session();
     const auto learning = host.learning();
-    for (int i = 0; i < gk::actionCount; ++i)
+    keyboardChannel.setSelectedId (session.keyboardChannel + 2, juce::dontSendNotification);
+    drumChannel.setSelectedId (session.drumChannel + 1, juce::dontSendNotification);
+    if (! drumVolume.isMouseButtonDown()) drumVolume.setValue (session.drumVolume, juce::dontSendNotification);
+    drumSound.setButtonText (session.drumSound.kind.isEmpty() ? juce::String::fromUTF8 ("Elige un kit de batería…")
+                                                              : gk::soundName (session.drumSound));
+    const bool detecting = host.detectingDrums();
+    detect.setButtonText (detecting ? juce::String::fromUTF8 ("Toca un pad del teclado…") : juce::String ("Detectar canal: tocar un pad"));
+    detect.fill = detecting ? GK::accent : GK::raised;
+    detect.ink = detecting ? GK::onAccent : GK::text;
+    ignoreButton.setButtonText (learning == "ignore" ? juce::String::fromUTF8 ("Toca el botón que quieres silenciar…")
+                                                     : juce::String::fromUTF8 ("Ignorar un botón o pad"));
+    ignoreButton.fill = learning == "ignore" ? GK::accent : GK::raised;
+    ignoreButton.ink = learning == "ignore" ? GK::onAccent : GK::text;
+
+    for (int i = 0; i < actions.size(); ++i)
     {
-        const juce::String id = gk::actionIds[i];
-        const bool waiting = learning == id;
-        assign[i]->setButtonText (waiting ? juce::String::fromUTF8 ("Mueve el control…") : "Asignar");
+        const bool waiting = learning == actions[i];
+        assign[i]->setButtonText (waiting ? juce::String::fromUTF8 ("Toca el control…") : juce::String ("Asignar"));
         assign[i]->fill = waiting ? GK::accent : GK::raised;
         assign[i]->ink = waiting ? GK::onAccent : GK::text;
-        assign[i]->repaint();
-        remove[i]->setVisible (host.assignment (id) >= 0);
+        bool bound = false;
+        for (auto& b : session.bindings) bound = bound || b.action == actions[i];
+        clearButtons[i]->setVisible (bound);
     }
-    repaint();
+
+    std::vector<int> ignored;
+    for (int i = 0; i < (int) session.bindings.size(); ++i)
+        if (session.bindings[(size_t) i].action == "ignore") ignored.push_back (i);
+    if (ignored != ignoredIndex)
+    {
+        ignoredIndex = ignored;
+        ignoredRemove.clear();
+        for (int index : ignoredIndex)
+        {
+            auto* x = ignoredRemove.add (new FlatButton ("Quitar"));
+            x->fontSize = 13.0f;
+            x->fill = GK::well;
+            x->ink = GK::muted;
+            x->onClick = [this, index] { host.removeBinding (index); refresh(); };
+            content.addAndMakeVisible (x);
+        }
+    }
+    for (auto* b : { &drumSound, &detect, &ignoreButton }) b->repaint();
+    for (auto* b : assign) b->repaint();
+    layout();
 }
 
-void MidiLearnPanel::paint (juce::Graphics& g)
+void MidiLearnPanel::layout()
+{
+    const auto& session = host.session();
+    const int w = juce::jmax (400, viewport.getWidth() - viewport.getScrollBarThickness());
+    const int pad = 20;
+    int y = pad;
+    std::vector<Line> lines;
+    auto text = [&] (int height, const juce::String& t, int style)
+    {
+        lines.push_back ({ { pad, y, w - 2 * pad, height }, t, style });
+        y += height;
+    };
+
+    const int inputs = host.midiInputs();
+    text (24, juce::String (inputs) + " entrada(s) MIDI conectada(s)", 1);
+    text (26, juce::String::fromUTF8 ("Último mensaje: ") + host.lastEvent(), 2);
+    text (36, juce::String::fromUTF8 ("Toca cualquier botón, pad o fader del teclado y aquí verás qué envía."), 3);
+    y += 10;
+
+    text (28, "TECLADO", 0);
+    keyboardChannel.setBounds (pad, y, w - 2 * pad, 40);
+    y += 46;
+    text (36, juce::String::fromUTF8 ("Con un canal elegido, solo las notas de ese canal tocan los sonidos."), 3);
+    y += 10;
+
+    text (28, juce::String::fromUTF8 ("PADS DE PERCUSIÓN"), 0);
+    drumSound.setBounds (pad, y, w - 2 * pad, 44);
+    y += 50;
+    drumChannel.setBounds (pad, y, 150, 40);
+    detect.setBounds (pad + 160, y, w - 2 * pad - 160, 40);
+    y += 46;
+    lines.push_back ({ { pad, y, 80, 36 }, "Volumen", 1 });
+    drumVolume.setBounds (pad + 80, y, w - 2 * pad - 80, 36);
+    y += 40;
+    text (36, juce::String::fromUTF8 ("Las notas del canal de los pads nunca tocan el piano. Elige un SF2 de batería General MIDI."), 3);
+    y += 10;
+
+    juce::String currentGroup;
+    for (int i = 0; i < actions.size(); ++i)
+    {
+        const auto group = gk::actionGroup (actions[i]);
+        if (group != currentGroup) { y += 6; text (28, group, 0); currentGroup = group; }
+        auto row = juce::Rectangle<int> (pad, y, w - 2 * pad, 44);
+        juce::StringArray bound;
+        for (auto& b : session.bindings) if (b.action == actions[i]) bound.add (b.controlLabel());
+        lines.push_back ({ row.withWidth (260), gk::actionLabel (actions[i]), 1 });
+        lines.push_back ({ row.withTrimmedLeft (260).withTrimmedRight (200), bound.joinIntoString (", "), 2 });
+        clearButtons[i]->setBounds (row.removeFromRight (80).reduced (0, 5));
+        row.removeFromRight (8);
+        assign[i]->setBounds (row.removeFromRight (110).reduced (0, 5));
+        y += 44;
+    }
+
+    y += 6;
+    text (28, "CONTROLES IGNORADOS", 0);
+    for (size_t k = 0; k < ignoredIndex.size(); ++k)
+    {
+        auto row = juce::Rectangle<int> (pad, y, w - 2 * pad, 40);
+        const auto index = (size_t) ignoredIndex[k];
+        if (index < session.bindings.size()) lines.push_back ({ row.withTrimmedRight (100), session.bindings[index].controlLabel(), 2 });
+        ignoredRemove[(int) k]->setBounds (row.removeFromRight (80).reduced (0, 4));
+        y += 40;
+    }
+    ignoreButton.setBounds (pad, y + 4, w - 2 * pad, 42);
+    y += 52;
+    text (36, juce::String::fromUTF8 ("Por ejemplo Play, Stop o Grabar: después de ignorarlos ya no suenan ni hacen nada."), 3);
+    y += pad;
+
+    content.lines = std::move (lines);
+    content.setSize (w, y);
+    content.repaint();
+}
+
+void MidiLearnPanel::Content::paint (juce::Graphics& g)
 {
     g.fillAll (GK::panel);
-    auto r = getLocalBounds().reduced (20);
-    const int inputs = host.midiInputs();
-    g.setColour (inputs > 0 ? GK::ok : GK::warn);
-    g.fillEllipse (r.getX() + 0.0f, r.getY() + 7.0f, 8.0f, 8.0f);
-    g.setColour (GK::text);
-    g.setFont (GK::font (15.0f, true));
-    g.drawText (juce::String (inputs) + " entrada(s) MIDI conectada(s)", r.removeFromTop (22).withTrimmedLeft (16),
-                juce::Justification::centredLeft);
-    g.setColour (GK::muted);
-    g.setFont (GK::font (13.0f));
-    g.drawFittedText (juce::String::fromUTF8 ("Toca Asignar y mueve un fader o pulsa un botón del teclado. "
-                                              "El pedal de sustain (CC 64) funciona sin asignar."),
-                      r.removeFromTop (44), juce::Justification::topLeft, 2);
-    r.removeFromTop (14);
-    for (int i = 0; i < gk::actionCount; ++i)
+    for (auto& line : lines)
     {
-        auto row = r.removeFromTop (46);
-        g.setColour (GK::well);
-        g.fillRect (row.withTop (row.getBottom() - 1));
-        g.setColour (GK::text);
-        g.setFont (GK::font (15.0f));
-        g.drawText (gk::actionLabel (gk::actionIds[i]), row.removeFromLeft (240), juce::Justification::centredLeft);
-        const int cc = host.assignment (gk::actionIds[i]);
-        g.setColour (cc >= 0 ? GK::accent : GK::muted);
-        g.setFont (GK::mono (13.0f));
-        g.drawText (cc >= 0 ? "CC " + juce::String (cc) : "-", row.removeFromLeft (70), juce::Justification::centredLeft);
-    }
-}
-
-void MidiLearnPanel::resized()
-{
-    auto r = getLocalBounds().reduced (20);
-    r.removeFromTop (22 + 44 + 14);
-    for (int i = 0; i < gk::actionCount; ++i)
-    {
-        auto row = r.removeFromTop (46).reduced (0, 5);
-        row.removeFromLeft (310);
-        remove[i]->setBounds (row.removeFromRight (80));
-        row.removeFromRight (8);
-        assign[i]->setBounds (row);
+        switch (line.style)
+        {
+            case 0: GK::label (g, line.text, line.area); break;
+            case 2:
+                g.setColour (GK::accent);
+                g.setFont (GK::mono (13.0f));
+                g.drawText (line.text, line.area, juce::Justification::centredLeft, true);
+                break;
+            case 3:
+                g.setColour (GK::muted);
+                g.setFont (GK::font (13.0f));
+                g.drawFittedText (line.text, line.area, juce::Justification::topLeft, 2);
+                break;
+            default:
+                g.setColour (GK::text);
+                g.setFont (GK::font (15.0f));
+                g.drawText (line.text, line.area, juce::Justification::centredLeft, true);
+        }
     }
 }

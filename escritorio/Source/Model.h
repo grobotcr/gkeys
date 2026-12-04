@@ -51,22 +51,53 @@ extern const char* const stripNames[8];
 juce::String noteName (int pitchClass);
 juce::String midiName (int note);
 
-// MIDI Learn actions, same set and order as the iPad app.
-constexpr int actionCount = 17;
+// MIDI actions, same set as the iPad app.
+constexpr int actionCount = 29;
 extern const char* const actionIds[actionCount];
 juce::String actionLabel (const juce::String& id);
+juce::String actionGroup (const juce::String& id); // section shown in the MIDI panel
+bool actionIsContinuous (const juce::String& id);  // faders and knobs
+int actionLayer (const juce::String& id);          // 0-7 for layer volumes, else -1
+int actionMute (const juce::String& id);           // 0-7 for channel on/off, else -1
+
+/// One control of the keyboard tied to an action. channel -1 = any channel.
+struct MidiBinding
+{
+    juce::String kind; // "cc" or "note"
+    int channel = -1, number = 0;
+    juce::String action;
+    bool matches (const juce::String& k, int ch, int n) const { return kind == k && number == n && (channel < 0 || channel == ch); }
+    juce::String controlLabel() const;
+};
+
+/// A message from the keyboard, for the monitor and for learning.
+struct MidiEventInfo
+{
+    juce::String kind;
+    int channel = 0, number = 0, value = 0;
+    juce::String label() const;
+};
+
+/// Key used to remember per-sound settings (octave correction, hidden).
+juce::String soundKey (const SoundRef&);
 
 struct Session
 {
     std::vector<Song> songs;
     juce::String selected;
-    std::map<juce::String, int> assignments;
     double master = 0.8;
     double padVolume = 0.18;
     double reverb = 0.12;
     double cutoff = 18000.0;
     juce::StringArray libraryFolders;
     SoundRef padSound = builtinSound (2);
+    std::vector<MidiBinding> bindings;
+    int keyboardChannel = -1;          // -1: every channel plays (except percussion)
+    SoundRef drumSound { "", {}, 0, {} }; // kind "" = no kit chosen
+    int drumChannel = 9;               // channel 10
+    double drumVolume = 0.8;
+    std::map<juce::String, int> soundOctaves;
+    juce::StringArray hiddenSounds;    // sound keys removed from the library
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);

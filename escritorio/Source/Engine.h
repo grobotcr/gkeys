@@ -33,6 +33,13 @@ public:
     void previewNote (int note);
     void auditionSound (const gk::SoundRef&); // plays a short chord with any sound
     void setPadSound (const gk::SoundRef&);
+    void setDrumSound (const gk::SoundRef&); // kind "" removes the kit
+    void setDrumVolume (double);
+    /// Notes taken by MIDI assignments (channel * 128 + note; channel 16 = any),
+    /// learning mode, keyboard channel (-1 = all) and percussion channel.
+    void setRouting (std::set<int> boundNotes, bool learning, int keyboardChannel, int drumChannel);
+    /// Octave corrections per sound for the 8 layers, the tonic pad and the kit.
+    void setSoundShifts (std::array<int, 8> layers, int pad, int drum);
     juce::String padStatus() const { return padState; }
     void saveDeviceState();
 
@@ -45,8 +52,8 @@ public:
     /// Status per layer: empty when ready, "loading" while loading, or an error.
     juce::String layerStatus (int layer) const { return status[(size_t) layer]; }
     std::function<void()> onStatusChanged;
-    /// Control changes not used for playing, delivered on the message thread.
-    std::function<void (int cc, int value)> onControl;
+    /// Controls, assigned notes and pads, delivered on the message thread.
+    std::function<void (const gk::MidiEventInfo&)> onEvent;
 
 private:
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
@@ -58,10 +65,11 @@ private:
     void timerCallback() override;
     void handle (const juce::MidiMessage&);
     void enableMidiInputs();
-    void requestSound (int slot, const gk::SoundRef&); // slot 8 = audition, slot 9 = tonic pad
+    void requestSound (int slot, const gk::SoundRef&); // slot 8 = audition, 9 = tonic pad, 10 = percussion
+    void post (const juce::String& kind, int channel, int number, int value);
     void install (int slot, int generation, std::unique_ptr<LayerSource>, const juce::String& error);
 
-    static constexpr int slots = 10;
+    static constexpr int slots = 11;
     juce::SpinLock lock;
     std::array<std::unique_ptr<LayerSource>, slots> sources;
     std::array<gk::SoundRef, slots> requested;
@@ -70,7 +78,13 @@ private:
     juce::String padState;
     std::array<int, 128> noteShift {}; // shift used when each key went down
     std::vector<std::unique_ptr<LayerSource>> retired;
-    std::unique_ptr<LayerSource> drone;
+    std::unique_ptr<LayerSource> drone, drums;
+    std::set<int> boundNotes;
+    bool learning = false;
+    int keyboardChannel = -1, drumChannel = 9;
+    std::array<int, 8> soundShifts {};
+    int padShift = 0, drumShift = 0;
+    std::atomic<float> drumLevel { 0.8f };
     juce::ThreadPool loader { 1 };
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 

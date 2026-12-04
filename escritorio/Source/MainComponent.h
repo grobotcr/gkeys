@@ -26,7 +26,12 @@ private:
     void save();
     void refresh();
     void togglePad (int key);
-    void handleControl (int cc, int value);
+    void handleEvent (const gk::MidiEventInfo&);
+    void pushRouting();
+    void pushShifts();
+    int soundOctave (const gk::SoundRef&) const;
+    void transposeTo (int key);
+    void showTransposeMenu();
     void setShowingNotes (bool);
     void showMenu();
     void openAudioSettings();
@@ -42,12 +47,14 @@ private:
     Library library;
     int padKey = -1;
     juce::String learning;
+    bool detectingDrums = false;
+    juce::String lastEvent { juce::String::fromUTF8 ("Esperando…") };
     std::set<int> heldButtons;
     bool showingNotes = false;
 
     FlatButton prev, next, mixTab { "Mezcla" }, notesTab { "Notas" }, panicButton { juce::String::fromUTF8 ("PÁNICO") },
                menuButton, addButton { "+ Agregar" }, midiStatus, audioStatus,
-               octaveDown { "-" }, octaveUp { "+" }, transposeDown { "-" }, transposeUp { "+" }, padSoundButton;
+               octaveDown { "-" }, octaveUp { "+" }, transposeButton, padSoundButton;
     Fader master { false }, padLevel { false }, reverb { false }, brightness { false };
     juce::OwnedArray<FlatButton> padKeys;
     juce::OwnedArray<ChannelStrip> strips;
