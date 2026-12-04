@@ -29,6 +29,7 @@ struct Layer
 {
     SoundRef sound;
     double volume = 0.0;
+    double insertReverb = 0.0;
     int lowKey = 0;
     int highKey = 127;
     int transpose = 0;

@@ -141,6 +141,10 @@ MainComponent::MainComponent()
         {
             if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].volume = v; update (copy, false); }
         };
+        s->onReverb = [this, i] (double value)
+        {
+            if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) i].insertReverb = value; update (copy, false); }
+        };
         s->onToggle = [this, i]
         {
             if (auto* song = current())

@@ -19,6 +19,7 @@ final class AudioRig {
     private lazy var instrumentMix = AVAudioMixerNode()
     private lazy var filter = AVAudioUnitEQ(numberOfBands: 1)
     private lazy var reverb = AVAudioUnitReverb()
+    private lazy var channelReverbs = (0..<2).map { _ in (0..<8).map { _ in AVAudioUnitReverb() } }
     private lazy var drone = AVAudioUnitSampler()
     private lazy var droneMix = AVAudioMixerNode()
     private lazy var drums = AVAudioUnitSampler()
@@ -73,9 +74,14 @@ final class AudioRig {
             reverb.wetDryMix = 12
             for i in 0..<2 {
                 engine.attach(mixers[i])
-                for sampler in banks[i] {
+                for (index, sampler) in banks[i].enumerated() {
+                    let effect = channelReverbs[i][index]
                     engine.attach(sampler)
-                    engine.connect(sampler, to: mixers[i], format: nil)
+                    engine.attach(effect)
+                    effect.loadFactoryPreset(.mediumHall)
+                    effect.wetDryMix = 0
+                    engine.connect(sampler, to: effect, format: nil)
+                    engine.connect(effect, to: mixers[i], format: nil)
                 }
                 engine.connect(mixers[i], to: instrumentMix, format: nil)
                 mixers[i].outputVolume = 0
@@ -178,6 +184,7 @@ final class AudioRig {
         do {
             for index in 0..<8 {
                 hasSound[next][index] = try loadSampler(banks[next][index], layers[index].sound)
+                channelReverbs[next][index].wetDryMix = reverbMix(layers[index])
                 banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
@@ -239,10 +246,17 @@ final class AudioRig {
     func setCutoff(_ value: Double) {
         queue.async { [weak self] in self?.filter.bands[0].frequency = Float(max(500, min(18_000, value))) }
     }
+    private func reverbMix(_ layer: Layer) -> Float {
+        Float(max(0, min(1, layer.insertReverb ?? 0)) * 100)
+    }
+
     func updatePlayingSong(_ updated: Song) {
         queue.async { [weak self] in
-            guard self?.song?.id == updated.id else { return }
-            self?.song = updated
+            guard let self, self.song?.id == updated.id else { return }
+            self.song = updated
+            for (index, layer) in updated.layers.enumerated() {
+                self.channelReverbs[self.currentBank][index].wetDryMix = self.reverbMix(layer)
+            }
         }
     }
     /// Loads the tonic pad's sound; a pad that is sounding keeps playing on the new sound.

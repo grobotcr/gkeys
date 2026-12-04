@@ -139,6 +139,7 @@ static juce::var layerToVar (const Layer& l)
     sound->setProperty ("name", l.sound.name);
     o->setProperty ("sound", juce::var (sound));
     o->setProperty ("volume", l.volume);
+    o->setProperty ("insertReverb", l.insertReverb);
     o->setProperty ("lowKey", l.lowKey);
     o->setProperty ("highKey", l.highKey);
     o->setProperty ("transpose", l.transpose);
@@ -160,6 +161,7 @@ static Layer layerFromVar (const juce::var& v, Layer fallback)
         if (l.sound.kind == "builtin") l.sound = {};
     }
     // Sessions from version 0.11 stored only a built-in instrument number: no sound now.
+    l.insertReverb = juce::jlimit (0.0, 1.0, (double) v.getProperty ("insertReverb", fallback.insertReverb));
     l.volume = juce::jlimit (0.0, 1.0, (double) v.getProperty ("volume", fallback.volume));
     l.lowKey = juce::jlimit (0, 127, (int) v.getProperty ("lowKey", 0));
     l.highKey = juce::jlimit (l.lowKey, 127, (int) v.getProperty ("highKey", 127));

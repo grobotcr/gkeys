@@ -126,6 +126,14 @@ ChannelStrip::ChannelStrip (int i) : index (i)
     fader.fill = GK::strips[i];
     fader.onChange = [this] (double v) { layer.volume = v; repaint (valueArea); if (onVolume) onVolume (v); };
     addAndMakeVisible (fader);
+    insertReverb.setRange (0.0, 1.0, 0.01);
+    insertReverb.setSliderStyle (juce::Slider::LinearHorizontal);
+    insertReverb.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 56, 22);
+    insertReverb.textFromValueFunction = [] (double value) { return "REV " + juce::String (juce::roundToInt (value * 100.0)); };
+    insertReverb.setName ("Reverb");
+    insertReverb.setTooltip ("Reverb de este canal");
+    insertReverb.onValueChange = [this] { if (onReverb) onReverb (insertReverb.getValue()); };
+    addAndMakeVisible (insertReverb);
     toggle.fontSize = 13.0f;
     toggle.radius = 5.0f;
     toggle.onClick = [this] { if (onToggle) onToggle(); };
@@ -137,6 +145,7 @@ void ChannelStrip::setLayer (const gk::Layer& l, const juce::String& st)
     layer = l;
     status = st;
     fader.setValue (l.volume);
+    insertReverb.setValue (l.insertReverb, juce::dontSendNotification);
     toggle.setButtonText (l.muted ? "APAGADO" : "ACTIVO");
     toggle.fill = l.muted ? GK::well : GK::raised;
     toggle.ink = l.muted ? juce::Colour (0xff8a8a8a) : GK::strips[index];
@@ -150,6 +159,7 @@ void ChannelStrip::resized()
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (30);
     soundArea = r.removeFromTop (50);
+    insertReverb.setBounds (r.removeFromTop (28).reduced (6, 0));
     toggle.setBounds (r.removeFromBottom (52).reduced (6, 0).withTrimmedBottom (8));
     valueArea = r.removeFromBottom (32);
     fader.setBounds (r.reduced (0, 10));

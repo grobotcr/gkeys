@@ -366,6 +366,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     blockSize = juce::jmax (512, device->getCurrentBufferSizeSamples());
     work.setSize (2, blockSize);
     droneWork.setSize (2, blockSize);
+    insertWork.setSize (2, blockSize);
+    for (auto& effect : insertReverbs) { effect.setSampleRate (sampleRate); effect.reset(); }
     for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
     for (auto& s : retired) s->prepare (sampleRate, blockSize);
     if (drone != nullptr) drone->prepare (sampleRate, blockSize);
@@ -425,7 +427,23 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
                 auto& s = sources[(size_t) i];
                 if (s == nullptr) continue;
                 const auto& layer = song.layers[(size_t) i];
-                s->renderAdd (l, r, n, layer.muted ? 0.0f : (float) layer.volume);
+                if (layer.insertReverb <= 0.0 || layer.muted)
+                {
+                    s->renderAdd (l, r, n, layer.muted ? 0.0f : (float) layer.volume);
+                    continue;
+                }
+                insertWork.clear (0, n);
+                auto* left = insertWork.getWritePointer (0);
+                auto* right = insertWork.getWritePointer (1);
+                s->renderAdd (left, right, n, 1.0f);
+                juce::Reverb::Parameters parameters;
+                parameters.wetLevel = (float) layer.insertReverb * 0.5f;
+                parameters.dryLevel = 1.0f - parameters.wetLevel;
+                auto& effect = insertReverbs[(size_t) i];
+                effect.setParameters (parameters);
+                effect.processStereo (left, right, n);
+                juce::FloatVectorOperations::addWithMultiply (l, left, (float) layer.volume, n);
+                juce::FloatVectorOperations::addWithMultiply (r, right, (float) layer.volume, n);
             }
             for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
             if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);

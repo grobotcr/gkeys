@@ -396,6 +396,20 @@ struct StageView: View {
             .buttonStyle(.plain)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.1)).frame(height: 1) }
 
+            HStack(spacing: 4) {
+                Text("REV").font(GK.mono(10))
+                Slider(value: Binding(get: { layer.insertReverb ?? 0 }, set: { value in
+                    guard var song = model.current else { return }
+                    var changed = song.layers[index]
+                    changed.insertReverb = value
+                    song.setLayer(changed, at: index)
+                    model.update(song)
+                }), in: 0...1)
+                .accessibilityLabel("Reverb del canal")
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+
             VFader(value: Binding(get: { layer.volume }, set: { newValue in
                 guard var song = model.current else { return }
                 var changed = song.layers[index]; changed.volume = newValue

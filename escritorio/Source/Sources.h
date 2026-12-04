@@ -44,7 +44,6 @@ struct Zone
     int seqLength = 1, seqPosition = 1;
     float loRand = 0.0f, hiRand = 1.0f;
     bool onRelease = false;
-    int loPedal = 0, hiPedal = 127;
 };
 
 /// Information shown in the library before a sound is loaded.

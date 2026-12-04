@@ -75,7 +75,7 @@ public:
     void setLayer (const gk::Layer&, const juce::String& status);
     std::function<void()> onEdit;
     std::function<void()> onChooseSound;
-    std::function<void (double)> onVolume;
+    std::function<void (double)> onVolume, onReverb;
     std::function<void()> onToggle;
 
     void paint (juce::Graphics&) override;
@@ -88,6 +88,7 @@ private:
     juce::String status;
     Fader fader { true };
     FlatButton toggle;
+    juce::Slider insertReverb;
     juce::Rectangle<int> headerArea, soundArea, valueArea;
 };
 

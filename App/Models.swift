@@ -28,6 +28,7 @@ struct Layer: Codable, Equatable {
     // Optional so that sessions saved by the first iPad release remain readable.
     var muted: Bool? = nil
     var isMuted: Bool { muted == true }
+    var insertReverb: Double? = nil
     /// A preset from one of the user's SF2 files; nil means the built-in instrument.
     var sound: SoundRef? = nil
     var soundName: String { sound?.name ?? "Sin sonido" }

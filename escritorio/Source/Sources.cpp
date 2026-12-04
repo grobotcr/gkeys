@@ -222,11 +222,9 @@ private:
         juce::uint32 started = 0;
     };
 
-    bool matches (const Zone& z, int note, int vel, int counter, float rnd) const
+    static bool matches (const Zone& z, int note, int vel, int counter, float rnd)
     {
         if (note < z.loKey || note > z.hiKey || vel < z.loVel || vel > z.hiVel) return false;
-        const int sustain = pedal ? 127 : 0;
-        if (sustain < z.loPedal || sustain > z.hiPedal) return false;
         if (rnd < z.loRand || rnd >= z.hiRand) return false;
         if (z.seqLength > 1 && ((counter - 1) % z.seqLength) + 1 != z.seqPosition) return false;
         return z.sample != nullptr;
@@ -533,8 +531,6 @@ std::vector<Zone> parseSfz (const juce::File& file, juce::String& error, std::ve
         z.hiRand = has (o, "hirand") ? get (o, "hirand").getFloatValue() : 1.0f;
         if (z.hiRand >= 1.0f) z.hiRand = 1.0001f;
         z.onRelease = get (o, "trigger") == "release";
-        if (has (o, "locc64")) z.loPedal = juce::jlimit (0, 127, get (o, "locc64").getIntValue());
-        if (has (o, "hicc64")) z.hiPedal = juce::jlimit (0, 127, get (o, "hicc64").getIntValue());
         zones.push_back (z);
         if (sampleFiles != nullptr) sampleFiles->push_back (sampleFile);
     }

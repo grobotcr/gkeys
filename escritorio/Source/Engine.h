@@ -98,5 +98,6 @@ private:
     float appliedCutoff = -1.0f, appliedReverb = -1.0f;
     juce::Reverb reverb;
     juce::IIRFilter lowL, lowR;
-    juce::AudioBuffer<float> work, droneWork;
+    juce::AudioBuffer<float> work, droneWork, insertWork;
+    std::array<juce::Reverb, 8> insertReverbs;
 };
