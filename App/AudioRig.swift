@@ -21,6 +21,8 @@ final class AudioRig {
     private lazy var reverb = AVAudioUnitReverb()
     private lazy var drone = AVAudioUnitSampler()
     private lazy var droneMix = AVAudioMixerNode()
+    private lazy var drums = AVAudioUnitSampler()
+    private lazy var drumMix = AVAudioMixerNode()
     private let queue = DispatchQueue(label: "app.gkeys.audio", qos: .userInteractive)
     private let soundbank = AudioRig.findSoundbank()
 
@@ -47,7 +49,16 @@ final class AudioRig {
     private var masterVolume = 0.8
     private var padLevel = 0.18
     private var noteCount = 0
-    var onControl: ((UInt8, UInt8) -> Void)?
+    var onEvent: ((MIDIEventInfo) -> Void)?
+    // Routing, changed only on the audio queue.
+    private var boundNotes = Set<Int>()       // channel * 128 + note; channel 16 = any
+    private var learning = false
+    private var keyboardChannel: Int? = nil
+    private var drumChannel = 9
+    private var drumsLoaded = false
+    private var soundShifts = [Int](repeating: 0, count: 8)
+    private var padShift = 0
+    private var drumShift = 0
     var onNotes: ((Int) -> Void)?
     var onError: ((String) -> Void)?
     var onRoute: ((AudioRouteInfo) -> Void)?
@@ -84,6 +95,11 @@ final class AudioRig {
             engine.connect(instrumentMix, to: filter, format: nil)
             engine.connect(filter, to: reverb, format: nil)
             engine.connect(reverb, to: engine.mainMixerNode, format: nil)
+            engine.attach(drums)
+            engine.attach(drumMix)
+            engine.connect(drums, to: drumMix, format: nil)
+            engine.connect(drumMix, to: instrumentMix, format: nil)
+            drumMix.outputVolume = 0.8
             engine.attach(drone)
             engine.attach(droneMix)
             engine.connect(drone, to: droneMix, format: nil)
@@ -172,7 +188,7 @@ final class AudioRig {
 
     private func load(_ newSong: Song) {
         guard !fading else { pendingSong = newSong; return }
-        guard let soundbank else {
+        guard soundbank != nil else {
             DispatchQueue.main.async { [weak self] in self?.onError?("No se encontró el banco de sonidos.") }
             return
         }
@@ -180,13 +196,7 @@ final class AudioRig {
         let layers = newSong.layers
         do {
             for index in 0..<8 {
-                if let ref = layers[index].sound, let url = SoundLibrary.url(for: ref) {
-                    try banks[next][index].loadSoundBankInstrument(
-                        at: url, program: UInt8(clamping: ref.program), bankMSB: 0x79, bankLSB: UInt8(clamping: ref.bank))
-                } else {
-                    try banks[next][index].loadSoundBankInstrument(
-                        at: soundbank, program: UInt8(layers[index].instrument.rawValue), bankMSB: 0x79, bankLSB: 0)
-                }
+                try loadSampler(banks[next][index], layers[index].sound, fallbackProgram: UInt8(layers[index].instrument.rawValue))
                 banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
@@ -257,17 +267,12 @@ final class AudioRig {
     /// Loads the tonic pad's sound; a pad that is sounding keeps playing on the new sound.
     func setPadSound(_ ref: SoundRef?) {
         queue.async { [weak self] in
-            guard let self, let soundbank = self.soundbank else { return }
+            guard let self else { return }
             do {
-                if let ref, let url = SoundLibrary.url(for: ref) {
-                    try self.drone.loadSoundBankInstrument(at: url, program: UInt8(clamping: ref.program),
-                                                           bankMSB: 0x79, bankLSB: UInt8(clamping: ref.bank))
-                } else {
-                    try self.drone.loadSoundBankInstrument(at: soundbank, program: 2, bankMSB: 0x79, bankLSB: 0)
-                }
+                try self.loadSampler(self.drone, ref, fallbackProgram: 2)
                 if let key = self.droneKey {
                     for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                        self.drone.startNote(UInt8(key + offset), withVelocity: velocity, onChannel: 0)
+                        self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0)
                     }
                 }
             } catch {
@@ -278,16 +283,79 @@ final class AudioRig {
 
     func setDrone(_ key: Int?) {
         queue.async { [weak self] in
-            if let prior = self?.droneKey {
-                for offset in [0, 7, 12] { self?.drone.stopNote(UInt8(prior + offset), onChannel: 0) }
+            guard let self else { return }
+            if let prior = self.droneKey {
+                // Stop every octave the pad could have used, in case its shift changed.
+                for shift in -4...4 { for offset in [0, 7, 12] { self.drone.stopNote(self.clampNote(prior + offset + shift * 12), onChannel: 0) } }
             }
-            self?.droneKey = key
+            self.droneKey = key
             if let key {
                 for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
-                    self?.drone.startNote(UInt8(key + offset), withVelocity: velocity, onChannel: 0)
+                    self.drone.startNote(self.clampNote(key + offset + self.padShift * 12), withVelocity: velocity, onChannel: 0)
                 }
             }
         }
+    }
+
+    private func clampNote(_ value: Int) -> UInt8 { UInt8(min(127, max(0, value))) }
+
+    private func loadSampler(_ sampler: AVAudioUnitSampler, _ ref: SoundRef?, fallbackProgram: UInt8) throws {
+        if let ref, let url = SoundLibrary.url(for: ref) {
+            // SF2 percussion kits live in bank 128.
+            let percussion = ref.bank >= 128
+            try sampler.loadSoundBankInstrument(at: url, program: UInt8(clamping: ref.program),
+                                                bankMSB: percussion ? 0x78 : 0x79,
+                                                bankLSB: percussion ? 0 : UInt8(clamping: ref.bank))
+        } else if let soundbank {
+            try sampler.loadSoundBankInstrument(at: soundbank, program: fallbackProgram, bankMSB: 0x79, bankLSB: 0)
+        }
+    }
+
+    /// Which notes are taken by MIDI assignments, and how channels are used.
+    func setRouting(boundNotes: Set<Int>, learning: Bool, keyboardChannel: Int?, drumChannel: Int) {
+        queue.async { [weak self] in
+            self?.boundNotes = boundNotes
+            self?.learning = learning
+            self?.keyboardChannel = keyboardChannel
+            self?.drumChannel = drumChannel
+        }
+    }
+
+    /// Octave corrections per sound (some SF2 files are mapped too low or too high).
+    func setSoundShifts(layers: [Int], pad: Int, drum: Int) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let padChanged = pad != self.padShift
+            self.soundShifts = layers
+            self.drumShift = drum
+            if padChanged, let key = self.droneKey {
+                for offset in [0, 7, 12] { self.drone.stopNote(self.clampNote(key + offset + self.padShift * 12), onChannel: 0) }
+                self.padShift = pad
+                for (offset, velocity) in [(0, UInt8(82)), (7, UInt8(40)), (12, UInt8(53))] {
+                    self.drone.startNote(self.clampNote(key + offset + pad * 12), withVelocity: velocity, onChannel: 0)
+                }
+            } else {
+                self.padShift = pad
+            }
+        }
+    }
+
+    func setDrumSound(_ ref: SoundRef?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard let ref else { self.drumsLoaded = false; return }
+            do {
+                try self.loadSampler(self.drums, ref, fallbackProgram: 0)
+                self.drumsLoaded = true
+            } catch {
+                self.drumsLoaded = false
+                DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar la percusión: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    func setDrumVolume(_ value: Double) {
+        queue.async { [weak self] in self?.drumMix.outputVolume = Float(value) }
     }
 
     func panic() {
@@ -301,8 +369,9 @@ final class AudioRig {
                     }
                 }
             }
+            for channel in UInt8(0)...UInt8(15) { drums.sendController(120, withValue: 0, onChannel: channel) }
             for offset in [0, 7, 12] {
-                if let key = droneKey { drone.stopNote(UInt8(key + offset), onChannel: 0) }
+                if let key = droneKey { drone.stopNote(clampNote(key + offset + padShift * 12), onChannel: 0) }
             }
             droneKey = nil
             noteCount = 0
@@ -332,23 +401,49 @@ final class AudioRig {
             let channel = status & 0x0F
             switch kind {
             case 0x90 where b > 0:
+                let ch = Int(channel), note = Int(a)
+                if learning || boundNotes.contains(ch * 128 + note) || boundNotes.contains(16 * 128 + note) {
+                    let event = MIDIEventInfo(kind: "note", channel: ch, number: note, value: Int(b))
+                    DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
+                    break
+                }
+                if ch == drumChannel {
+                    // Percussion pads never play the piano.
+                    if drumsLoaded { drums.startNote(clampNote(note + drumShift * 12), withVelocity: b, onChannel: 0) }
+                    let event = MIDIEventInfo(kind: "note", channel: ch, number: note, value: Int(b))
+                    DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
+                    break
+                }
+                if let keyboardChannel, keyboardChannel != ch { break }
                 guard let song else { break }
-                noteShift[Int(a)] = song.noteShift
+                noteShift[note] = song.noteShift
                 for (i, layer) in song.layers.enumerated()
-                    where !layer.isMuted && layer.volume > 0 && Int(a) >= layer.lowKey && Int(a) <= layer.highKey {
-                    let note = Int(a) + song.noteShift + layer.transpose
-                    if (0...127).contains(note) {
-                        banks[currentBank][i].startNote(UInt8(note), withVelocity: b, onChannel: channel)
+                    where !layer.isMuted && layer.volume > 0 && note >= layer.lowKey && note <= layer.highKey {
+                    let played = note + song.noteShift + layer.transpose + soundShifts[i] * 12
+                    if (0...127).contains(played) {
+                        banks[currentBank][i].startNote(UInt8(played), withVelocity: b, onChannel: channel)
                     }
                 }
                 noteCount += 1
                 DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
+                let event = MIDIEventInfo(kind: "note", channel: ch, number: note, value: Int(b))
+                DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
             case 0x80, 0x90:
+                let ch = Int(channel), note = Int(a)
+                if learning || boundNotes.contains(ch * 128 + note) || boundNotes.contains(16 * 128 + note) {
+                    let event = MIDIEventInfo(kind: "note", channel: ch, number: note, value: 0)
+                    DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
+                    break
+                }
+                if ch == drumChannel {
+                    if drumsLoaded { drums.stopNote(clampNote(note + drumShift * 12), onChannel: 0) }
+                    break
+                }
                 if let song {
                     for (i, layer) in song.layers.enumerated() {
-                        let note = Int(a) + noteShift[Int(a)] + layer.transpose
-                        if (0...127).contains(note) {
-                            for bank in banks { bank[i].stopNote(UInt8(note), onChannel: channel) }
+                        let played = note + noteShift[note] + layer.transpose + soundShifts[i] * 12
+                        if (0...127).contains(played) {
+                            for bank in banks { bank[i].stopNote(UInt8(played), onChannel: channel) }
                         }
                     }
                 }
@@ -358,7 +453,8 @@ final class AudioRig {
                 if a == 64 {
                     for bank in banks { for sampler in bank { sampler.sendController(a, withValue: b, onChannel: channel) } }
                 } else if a != 0 && a != 32 && a != 120 && a != 123 {
-                    DispatchQueue.main.async { [weak self] in self?.onControl?(a, b) }
+                    let event = MIDIEventInfo(kind: "cc", channel: Int(channel), number: Int(a), value: Int(b))
+                    DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
                 }
             case 0xE0:
                 let bend = UInt16(a) | UInt16(b) << 7

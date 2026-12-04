@@ -13,6 +13,11 @@ struct GKeysApp: App {
 }
 
 @MainActor
+final class MIDIMonitor: ObservableObject {
+    @Published var last: MIDIEventInfo? = nil
+}
+
+@MainActor
 final class PerformanceModel: ObservableObject {
     @Published var session: Session
     @Published var midiSources = 0
@@ -22,6 +27,9 @@ final class PerformanceModel: ObservableObject {
     @Published var error: String? = nil
     @Published var audioRoute: AudioRouteInfo? = nil
     @Published var library: [SoundEntry] = []
+    /// Separate object so the stage does not redraw on every note.
+    let monitor = MIDIMonitor()
+    @Published var detectingDrumChannel = false
     private let rig = AudioRig()
     private var midi: MIDIInput?
     private var buttonHeld = Set<Int>()
@@ -34,9 +42,13 @@ final class PerformanceModel: ObservableObject {
             session = Session()
         }
         if !session.songs.contains(where: { $0.id == session.selected }) { session.selected = session.songs.first?.id }
-        library = SoundLibrary.scan()
+        // Assignments from earlier versions were CC numbers on any channel.
+        if session.bindings == nil {
+            session.bindings = session.assignments.map { MIDIBinding(kind: "cc", channel: -1, number: $0.value, action: $0.key) }
+        }
+        library = SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? []))
         applyDefaultSounds()
-        rig.onControl = { [weak self] cc, value in self?.handleCC(cc, value: value) }
+        rig.onEvent = { [weak self] event in self?.handleEvent(event) }
         rig.onNotes = { [weak self] count in self?.activeNotes = count }
         rig.onError = { [weak self] message in self?.error = message }
         rig.onRoute = { [weak self] route in self?.audioRoute = route }
@@ -46,6 +58,10 @@ final class PerformanceModel: ObservableObject {
         midiSources = midi?.sourceCount ?? 0
         if let current { rig.select(current) }
         rig.setPadSound(session.padSound)
+        rig.setDrumSound(session.drumSound)
+        rig.setDrumVolume(session.drumVolume ?? 0.8)
+        pushRouting()
+        pushShifts()
         rig.setMaster(session.master)
         rig.setPadLevel(session.padVolume)
         rig.setReverb(session.reverbAmount ?? 0.12)
@@ -71,6 +87,7 @@ final class PerformanceModel: ObservableObject {
         guard let song = session.songs.first(where: { $0.id == id }) else { return }
         session.selected = id
         rig.select(song)
+        pushShifts()
         save()
     }
     func step(_ direction: Int) {
@@ -96,6 +113,7 @@ final class PerformanceModel: ObservableObject {
         save()
     }
     func update(_ song: Song, reload: Bool = false) {
+        defer { pushShifts() }
         guard let index = session.songs.firstIndex(where: { $0.id == song.id }) else { return }
         let old = session.songs[index]
         session.songs[index] = song
@@ -179,20 +197,71 @@ final class PerformanceModel: ObservableObject {
         if changed { save() }
     }
 
-    func rescanLibrary() { library = SoundLibrary.scan() }
+    func rescanLibrary() { library = SoundLibrary.scan(hidden: Set(session.hiddenSounds ?? [])) }
 
-    func importSounds(_ urls: [URL]) -> Int {
-        let count = SoundLibrary.importFiles(urls)
+    func importSounds(_ urls: [URL]) -> (copied: Int, duplicates: Int) {
+        let result = SoundLibrary.importFiles(urls, existing: library)
         rescanLibrary()
-        return count
+        return result
     }
 
-    /// index 0-7: a channel; 8: the tonic pad.
+    /// Removes a sound file from the library: imported files are deleted, the ones
+    /// included in the app are hidden. Channels that used it get one of your other sounds.
+    func deleteSound(_ entry: SoundEntry) {
+        let file = entry.ref.file
+        if entry.imported {
+            SoundLibrary.deleteImported(file)
+        } else {
+            var hidden = session.hiddenSounds ?? []
+            if !hidden.contains(file) { hidden.append(file) }
+            session.hiddenSounds = hidden
+        }
+        rescanLibrary()
+        for s in session.songs.indices {
+            var song = session.songs[s]
+            for i in 0..<8 where song.layers[i].sound?.file == file {
+                var layer = song.layers[i]
+                layer.sound = nil
+                song.setLayer(layer, at: i)
+            }
+            session.songs[s] = song
+        }
+        if session.padSound?.file == file { session.padSound = nil }
+        if session.drumSound?.file == file { session.drumSound = nil; rig.setDrumSound(nil) }
+        applyDefaultSounds()
+        save()
+        if let current { rig.select(current) }
+        rig.setPadSound(session.padSound)
+        pushShifts()
+    }
+
+    func soundOctave(_ ref: SoundRef?) -> Int {
+        guard let ref else { return 0 }
+        return session.soundOctaves?[ref.key] ?? 0
+    }
+
+    /// Corrects a sound that plays too low or too high, everywhere it is used.
+    func shiftSoundOctave(_ ref: SoundRef, by delta: Int?) {
+        var octaves = session.soundOctaves ?? [:]
+        let value = delta.map { min(4, max(-4, (octaves[ref.key] ?? 0) + $0)) } ?? 0
+        octaves[ref.key] = value == 0 ? nil : value
+        session.soundOctaves = octaves
+        save()
+        pushShifts()
+    }
+
+    private func pushShifts() {
+        let layers = (0..<8).map { soundOctave(current?.layers[$0].sound) }
+        rig.setSoundShifts(layers: layers, pad: soundOctave(session.padSound), drum: soundOctave(session.drumSound))
+    }
+
+    /// index 0-7: a channel; 8: the tonic pad; 9: percussion pads.
     func setSound(_ ref: SoundRef, at index: Int) {
-        if index == 8 {
-            session.padSound = ref
-            rig.setPadSound(ref)
+        if index == 8 || index == 9 {
+            if index == 8 { session.padSound = ref; rig.setPadSound(ref) }
+            else { session.drumSound = ref; rig.setDrumSound(ref) }
             save()
+            pushShifts()
             return
         }
         guard var song = current else { return }
@@ -216,43 +285,122 @@ final class PerformanceModel: ObservableObject {
         update(song)
     }
 
-    func beginLearning(_ action: MIDIAction) { learning = action }
-    func clearAssignment(_ action: MIDIAction) { session.assignments[action] = nil; save() }
+    // MARK: MIDI
 
-    private func handleCC(_ cc: UInt8, value: UInt8) {
-        if let learning {
-            session.assignments = session.assignments.filter { $0.value != Int(cc) }
-            session.assignments[learning] = Int(cc)
-            self.learning = nil
-            save()
+    var bindings: [MIDIBinding] { session.bindings ?? [] }
+
+    func bindings(for action: MIDIAction) -> [MIDIBinding] { bindings.filter { $0.action == action } }
+
+    func beginLearning(_ action: MIDIAction) {
+        detectingDrumChannel = false
+        learning = action
+        pushRouting()
+    }
+
+    func cancelLearning() {
+        learning = nil
+        detectingDrumChannel = false
+        pushRouting()
+    }
+
+    func removeBinding(_ binding: MIDIBinding) {
+        session.bindings = bindings.filter { $0 != binding }
+        save()
+        pushRouting()
+    }
+
+    func detectDrumChannel() {
+        learning = nil
+        detectingDrumChannel = true
+        pushRouting()
+    }
+
+    func setKeyboardChannel(_ channel: Int?) {
+        session.keyboardChannel = channel
+        save()
+        pushRouting()
+    }
+
+    func setDrumChannel(_ channel: Int) {
+        session.drumChannel = channel
+        save()
+        pushRouting()
+    }
+
+    func setDrumVolume(_ value: Double) {
+        session.drumVolume = value
+        rig.setDrumVolume(value)
+        save()
+    }
+
+    private func pushRouting() {
+        var notes = Set<Int>()
+        for b in bindings where b.kind == "note" { notes.insert((b.channel < 0 ? 16 : b.channel) * 128 + b.number) }
+        rig.setRouting(boundNotes: notes, learning: learning != nil || detectingDrumChannel,
+                       keyboardChannel: session.keyboardChannel, drumChannel: session.percussionChannel)
+    }
+
+    private func handleEvent(_ event: MIDIEventInfo) {
+        monitor.last = event
+        if detectingDrumChannel {
+            guard event.kind == "note", event.value > 0 else { return }
+            detectingDrumChannel = false
+            setDrumChannel(event.channel)
             return
         }
-        guard let action = session.assignments.first(where: { $0.value == Int(cc) })?.key else { return }
-        let amount = Double(value) / 127.0
+        if let learning {
+            // Notes are learned on press; knobs and buttons on any movement.
+            if event.kind == "note" && event.value == 0 { return }
+            var list = bindings.filter { !$0.matches(kind: event.kind, channel: event.channel, number: event.number) }
+            if learning != .ignore { list.removeAll { $0.action == learning } }
+            list.append(MIDIBinding(kind: event.kind, channel: event.channel, number: event.number, action: learning))
+            session.bindings = list
+            self.learning = nil
+            save()
+            pushRouting()
+            return
+        }
+        guard let binding = bindings.first(where: { $0.matches(kind: event.kind, channel: event.channel, number: event.number) })
+        else { return }
+        let action = binding.action
+        let amount = Double(event.value) / 127.0
+        if action.isContinuous {
+            switch action {
+            case .master: setMaster(amount)
+            case .padVolume: setPadVolume(amount * 0.6)
+            case .reverb: setReverb(amount)
+            case .brightness: setCutoff(500 + amount * 17_500)
+            default:
+                guard var song = current, let index = action.layerIndex else { return }
+                var layer = song.layers[index]
+                layer.volume = amount
+                song.setLayer(layer, at: index)
+                update(song)
+            }
+            return
+        }
+        // Buttons act once per press; a note's release or a CC below 64 frees the button.
+        let key = (event.kind == "note" ? 10_000 : 0) + event.channel * 128 + event.number
+        guard event.value >= 64 || (event.kind == "note" && event.value > 0) else { buttonHeld.remove(key); return }
+        guard !buttonHeld.contains(key) else { return }
+        buttonHeld.insert(key)
+        if event.kind == "note" { buttonHeld.remove(key) } // note-off arrives separately
         switch action {
-        case .master: setMaster(amount)
-        case .padVolume: setPadVolume(amount)
-        case .layerOne, .layerTwo, .layerThree, .layerFour, .layerFive, .layerSix, .layerSeven, .layerEight:
-            guard var song = current else { return }
-            guard let index = action.layerIndex else { return }
-            var layer = song.layers[index]
-            layer.volume = amount
-            song.setLayer(layer, at: index)
-            update(song)
-        case .nextSong, .previousSong, .padToggle, .octaveDown, .octaveUp, .transposeDown, .transposeUp:
-            if value >= 64 && !buttonHeld.contains(Int(cc)) {
-                buttonHeld.insert(Int(cc))
-                switch action {
-                case .nextSong: step(1)
-                case .previousSong: step(-1)
-                case .padToggle: togglePad(current?.key ?? 0)
-                case .octaveDown: shiftOctave(-1)
-                case .octaveUp: shiftOctave(1)
-                case .transposeDown: shiftTranspose(-1)
-                case .transposeUp: shiftTranspose(1)
-                default: break
-                }
-            } else if value < 64 { buttonHeld.remove(Int(cc)) }
+        case .nextSong: step(1)
+        case .previousSong: step(-1)
+        case .padToggle: togglePad(current?.key ?? 0)
+        case .octaveDown: shiftOctave(-1)
+        case .octaveUp: shiftOctave(1)
+        case .transposeDown: shiftTranspose(-1)
+        case .transposeUp: shiftTranspose(1)
+        case .panic: panic()
+        default:
+            if let index = action.muteIndex, var song = current {
+                var layer = song.layers[index]
+                layer.muted = !layer.isMuted
+                song.setLayer(layer, at: index)
+                update(song)
+            }
         }
     }
 }

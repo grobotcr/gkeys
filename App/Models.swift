@@ -87,6 +87,9 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
     case master, layerOne, layerTwo, layerThree, layerFour, layerFive, layerSix, layerSeven, layerEight
     case padVolume, nextSong, previousSong, padToggle
     case octaveDown, octaveUp, transposeDown, transposeUp
+    case panic, reverb, brightness
+    case muteOne, muteTwo, muteThree, muteFour, muteFive, muteSix, muteSeven, muteEight
+    case ignore
     var id: String { rawValue }
     var layerIndex: Int? {
         switch self {
@@ -101,20 +104,77 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
         default: nil
         }
     }
-    var label: String {
+    var muteIndex: Int? {
         switch self {
-        case .master: "Volumen general"
-        case .layerOne, .layerTwo, .layerThree, .layerFour, .layerFive, .layerSix, .layerSeven, .layerEight:
-            "Capa \((layerIndex ?? 0) + 1) · \(Song.stripNames[layerIndex ?? 0])"
-        case .padVolume: "Volumen de pad"
-        case .nextSong: "Canción siguiente"
-        case .previousSong: "Canción anterior"
-        case .padToggle: "Activar / detener pad"
-        case .octaveDown: "Bajar octava"
-        case .octaveUp: "Subir octava"
-        case .transposeDown: "Transponer -1"
-        case .transposeUp: "Transponer +1"
+        case .muteOne: 0
+        case .muteTwo: 1
+        case .muteThree: 2
+        case .muteFour: 3
+        case .muteFive: 4
+        case .muteSix: 5
+        case .muteSeven: 6
+        case .muteEight: 7
+        default: nil
         }
+    }
+    /// Faders and knobs use the value; everything else acts once per press.
+    var isContinuous: Bool { layerIndex != nil || [.master, .padVolume, .reverb, .brightness].contains(self) }
+    var group: String {
+        if layerIndex != nil { return "Volumen de cada canal" }
+        if muteIndex != nil { return "Activar / apagar canal" }
+        switch self {
+        case .master, .padVolume, .reverb, .brightness: return "Volumen y efectos"
+        case .ignore: return "Ignorados"
+        default: return "Botones"
+        }
+    }
+    var label: String {
+        if let i = layerIndex { return "Volumen \(Song.stripNames[i])" }
+        if let i = muteIndex { return "Activar / apagar \(Song.stripNames[i])" }
+        switch self {
+        case .master: return "Volumen general"
+        case .padVolume: return "Volumen del pad de tonalidad"
+        case .reverb: return "Reverb"
+        case .brightness: return "Brillo"
+        case .nextSong: return "Canción siguiente"
+        case .previousSong: return "Canción anterior"
+        case .padToggle: return "Activar / detener pad de tonalidad"
+        case .octaveDown: return "Bajar octava"
+        case .octaveUp: return "Subir octava"
+        case .transposeDown: return "Transponer -1"
+        case .transposeUp: return "Transponer +1"
+        case .panic: return "Pánico (cortar todo)"
+        case .ignore: return "Ignorar (no hace nada)"
+        default: return rawValue
+        }
+    }
+}
+
+/// One control of the MIDI keyboard tied to an action. channel -1 means any channel.
+struct MIDIBinding: Codable, Hashable, Identifiable {
+    var kind: String   // "cc" or "note"
+    var channel: Int
+    var number: Int
+    var action: MIDIAction
+    var id: String { "\(kind)-\(channel)-\(number)" }
+    var controlLabel: String {
+        let control = kind == "cc" ? "CC \(number)" : "Nota \(NoteName.label(number))\(number / 12 - 1)"
+        return channel < 0 ? control : "\(control) · canal \(channel + 1)"
+    }
+    func matches(kind: String, channel: Int, number: Int) -> Bool {
+        self.kind == kind && self.number == number && (self.channel < 0 || self.channel == channel)
+    }
+}
+
+/// A message from the keyboard, shown in the MIDI monitor and used for learning.
+struct MIDIEventInfo: Equatable {
+    var kind: String
+    var channel: Int
+    var number: Int
+    var value: Int
+    var label: String {
+        let control = kind == "cc" ? "CC \(number) = \(value)" : "Nota \(NoteName.label(number))\(number / 12 - 1) (\(number))"
+        return "\(control) · canal \(channel + 1)"
     }
 }
 
@@ -128,6 +188,14 @@ struct Session: Codable {
     var reverbAmount: Double? = nil
     var cutoffHz: Double? = nil
     var padSound: SoundRef? = nil
+    var bindings: [MIDIBinding]? = nil
+    var keyboardChannel: Int? = nil      // nil: every channel plays the piano (except percussion)
+    var drumSound: SoundRef? = nil
+    var drumChannel: Int? = nil          // 0-based; default 9 = channel 10
+    var drumVolume: Double? = nil
+    var soundOctaves: [String: Int]? = nil
+    var hiddenSounds: [String]? = nil
+    var percussionChannel: Int { drumChannel ?? 9 }
 }
 
 enum NoteName {

@@ -403,37 +403,102 @@ struct PerformanceView: View {
 struct MIDISheet: View {
     @EnvironmentObject private var model: PerformanceModel
     @Environment(\.dismiss) private var dismiss
+    @State private var picker: SoundTarget? = nil
+
+    private var groups: [String] { ["Botones", "Volumen y efectos", "Volumen de cada canal", "Activar / apagar canal"] }
+
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Label("\(model.midiSources) entrada(s) MIDI conectada(s)", systemImage: "cable.connector")
-                    Text("Conecta el Oxygen 61 por USB al iPad. Toca Asignar, mueve un fader o pulsa un botón y guarda su número CC. Los controles sin asignar se ignoran; el pedal de sustain (CC 64) funciona directamente.")
+                    MonitorRow(monitor: model.monitor)
+                    Text("Toca cualquier botón, pad o fader del Oxygen y aquí verás qué envía. Así sabes qué asignar o ignorar.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Section("Asignaciones para este iPad") {
-                    ForEach(MIDIAction.allCases) { action in
-                        HStack {
-                            Text(action.label)
-                            Spacer()
-                            if let cc = model.session.assignments[action] {
-                                Text("CC \(cc)").foregroundStyle(Palette.mint).monospacedDigit()
-                                Button { model.clearAssignment(action) } label: {
-                                    Image(systemName: "xmark.circle").foregroundStyle(.secondary)
-                                }.accessibilityLabel("Quitar asignación")
-                            }
-                            Button(model.learning == action ? "Mueve el control…" : "Asignar") {
-                                model.beginLearning(action)
-                            }.buttonStyle(.bordered).tint(Palette.mint)
+
+                Section {
+                    Picker("Canal del teclado", selection: Binding(
+                        get: { model.session.keyboardChannel ?? -1 },
+                        set: { model.setKeyboardChannel($0 < 0 ? nil : $0) })) {
+                        Text("Todos").tag(-1)
+                        ForEach(0..<16, id: \.self) { Text("Canal \($0 + 1)").tag($0) }
+                    }
+                } header: { Text("Teclado") } footer: {
+                    Text("Si eliges un canal, solo las notas de ese canal tocan los sonidos. Las teclas del Oxygen usan el canal 1 normalmente.")
+                }
+
+                Section {
+                    Button { picker = SoundTarget(id: 9) } label: {
+                        LabeledContent("Sonido de percusión", value: model.session.drumSound?.name ?? "Elige un kit")
+                    }
+                    Picker("Canal de los pads", selection: Binding(
+                        get: { model.session.percussionChannel }, set: { model.setDrumChannel($0) })) {
+                        ForEach(0..<16, id: \.self) { Text("Canal \($0 + 1)").tag($0) }
+                    }
+                    Button(model.detectingDrumChannel ? "Toca un pad del Oxygen…" : "Detectar canal: tocar un pad") {
+                        model.detectingDrumChannel ? model.cancelLearning() : model.detectDrumChannel()
+                    }
+                    HStack {
+                        Text("Volumen")
+                        Slider(value: Binding(get: { model.session.drumVolume ?? 0.8 }, set: { model.setDrumVolume($0) }), in: 0...1)
+                    }
+                } header: { Text("Pads de percusión") } footer: {
+                    Text("Las notas del canal de los pads nunca tocan el piano. Elige un SF2 de batería (kit General MIDI): bombo, caja y platillos quedan solos en los pads.")
+                }
+
+                ForEach(groups, id: \.self) { group in
+                    Section(group) {
+                        ForEach(MIDIAction.allCases.filter { $0.group == group }) { action in
+                            actionRow(action)
                         }
                     }
+                }
+
+                Section {
+                    ForEach(model.bindings(for: .ignore)) { binding in
+                        HStack {
+                            Text(binding.controlLabel).monospacedDigit()
+                            Spacer()
+                            Button(role: .destructive) { model.removeBinding(binding) } label: { Text("Quitar") }
+                        }
+                    }
+                    Button(model.learning == .ignore ? "Toca el botón que quieres silenciar…" : "Ignorar un botón o pad") {
+                        model.learning == .ignore ? model.cancelLearning() : model.beginLearning(.ignore)
+                    }
+                } header: { Text("Controles ignorados") } footer: {
+                    Text("Por ejemplo Play, Stop o Grabar: después de ignorarlos ya no suenan ni hacen nada.")
                 }
             }
             .scrollContentBackground(.hidden).background(Palette.background)
             .navigationTitle("Controles MIDI")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { model.cancelLearning(); dismiss() } } }
+            .sheet(item: $picker) { target in SoundPickerView(target: target).environmentObject(model) }
         }
         .presentationDetents([.large])
+    }
+
+    private func actionRow(_ action: MIDIAction) -> some View {
+        HStack {
+            Text(action.label)
+            Spacer()
+            ForEach(model.bindings(for: action)) { binding in
+                Text(binding.controlLabel).font(.footnote).foregroundStyle(Palette.mint).monospacedDigit()
+                Button { model.removeBinding(binding) } label: {
+                    Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel("Quitar asignación")
+            }
+            Button(model.learning == action ? "Toca el control…" : "Asignar") {
+                model.learning == action ? model.cancelLearning() : model.beginLearning(action)
+            }.buttonStyle(.bordered).tint(Palette.mint)
+        }
+    }
+}
+
+private struct MonitorRow: View {
+    @ObservedObject var monitor: MIDIMonitor
+    var body: some View {
+        LabeledContent("Último mensaje", value: monitor.last?.label ?? "Esperando…").monospacedDigit()
     }
 }
 

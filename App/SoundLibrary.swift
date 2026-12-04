@@ -7,6 +7,7 @@ struct SoundRef: Codable, Equatable, Hashable {
     var bank: Int
     var program: Int
     var name: String
+    var key: String { "\(file)#\(bank)#\(program)" }
 }
 
 struct SoundEntry: Identifiable, Hashable {
@@ -15,10 +16,11 @@ struct SoundEntry: Identifiable, Hashable {
     let category: String
     let source: String
     let bytes: Int64
+    let imported: Bool
 }
 
 enum SoundLibrary {
-    static let categories = ["Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas", "Otros"]
+    static let categories = ["Todos", "Pianos", "Keys", "Pads", "Synth", "Cuerdas", "Percusión", "Otros"]
 
     /// Documents/Sonidos: where imported SF2 files are copied (visible in the Files app).
     static var userFolder: URL {
@@ -99,6 +101,7 @@ enum SoundLibrary {
     static func category(for text: String) -> String {
         let t = text.lowercased()
         func any(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        if any(["drum", "kit", "perc", "batería", "bateria", "standard", "808", "909"]) { return "Percusión" }
         if any(["rhodes", "wurli", "electric", "eléctrico", "organ", "órgano", "clav", "keys", "dx", "ep "]) { return "Keys" }
         if any(["piano", "grand", "upright", "felt", "steinway", "yamaha"]) { return "Pianos" }
         if any(["pad", "ambient", "atmos", "shimmer", "swell", "ocean", "texture"]) { return "Pads" }
@@ -107,34 +110,66 @@ enum SoundLibrary {
         return "Otros"
     }
 
-    static func scan() -> [SoundEntry] {
+    /// Lists every preset. Files hidden by the user are skipped, and the same file
+    /// (same size and presets) is listed only once even if it was imported twice.
+    static func scan(hidden: Set<String> = []) -> [SoundEntry] {
         var entries: [SoundEntry] = []
-        for (files, source) in [(bundledFiles(), "Incluido en G-KEYS"), (userFiles(), "Importado")] {
+        var seenNames = Set<String>(), seenSignatures = Set<String>()
+        for (files, source, imported) in [(bundledFiles(), "Incluido en G-KEYS", false), (userFiles(), "Importado", true)] {
             for url in files {
-                let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
                 let file = url.lastPathComponent
-                let base = url.deletingPathExtension().lastPathComponent
+                if hidden.contains(file) || seenNames.contains(file.lowercased()) { continue }
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
                 let list = presets(in: url)
+                let signature = "\(bytes)#" + list.map { $0.name }.joined(separator: "|")
+                if seenSignatures.contains(signature) { continue }
+                seenNames.insert(file.lowercased())
+                seenSignatures.insert(signature)
+                let base = url.deletingPathExtension().lastPathComponent
                 for p in list {
                     let name = list.count == 1 ? base : "\(base) · \(p.name)"
+                    let category = p.bank >= 128 ? "Percusión" : category(for: name)
                     entries.append(SoundEntry(ref: SoundRef(file: file, bank: p.bank, program: p.program, name: name),
-                                              category: category(for: name), source: source, bytes: bytes))
+                                              category: category, source: source, bytes: bytes, imported: imported))
                 }
             }
         }
         return entries.sorted { $0.ref.name.localizedStandardCompare($1.ref.name) == .orderedAscending }
     }
 
+    /// Removes an imported file from Documents/Sonidos.
+    static func deleteImported(_ file: String) {
+        try? FileManager.default.removeItem(at: userFolder.appendingPathComponent(file))
+    }
+
     /// Copies SF2 files picked in the Files app into Documents/Sonidos.
-    static func importFiles(_ urls: [URL]) -> Int {
-        var copied = 0
+    /// Files already in the library (same name, or same size and presets) are skipped.
+    static func importFiles(_ urls: [URL], existing: [SoundEntry]) -> (copied: Int, duplicates: Int) {
+        var copied = 0, duplicates = 0
+        var names = Set(existing.map { $0.ref.file.lowercased() })
+        var signatures = Set<String>()
+        for file in Set(existing.map(\.ref.file)) {
+            if let url = url(for: SoundRef(file: file, bank: 0, program: 0, name: "")) {
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+                signatures.insert("\(bytes)#" + presets(in: url).map { $0.name }.joined(separator: "|"))
+            }
+        }
         for url in urls where url.pathExtension.lowercased() == "sf2" {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+            let signature = "\(bytes)#" + presets(in: url).map { $0.name }.joined(separator: "|")
+            if names.contains(url.lastPathComponent.lowercased()) || signatures.contains(signature) {
+                duplicates += 1
+                continue
+            }
             let target = userFolder.appendingPathComponent(url.lastPathComponent)
-            try? FileManager.default.removeItem(at: target)
-            if (try? FileManager.default.copyItem(at: url, to: target)) != nil { copied += 1 }
+            if (try? FileManager.default.copyItem(at: url, to: target)) != nil {
+                copied += 1
+                names.insert(url.lastPathComponent.lowercased())
+                signatures.insert(signature)
+            }
         }
-        return copied
+        return (copied, duplicates)
     }
 }
