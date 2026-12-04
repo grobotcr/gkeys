@@ -89,7 +89,7 @@ struct StageView: View {
                 Text(model.current?.title ?? "Agrega una canción")
                     .font(GK.font(22, .bold)).lineLimit(1)
             }
-            .frame(width: 150, alignment: .leading)
+            .frame(width: 140, alignment: .leading)
             ToolButton(label: "Canción siguiente") { model.step(1) } content: {
                 Image(systemName: "chevron.right").font(.system(size: 16, weight: .bold))
             }
@@ -102,6 +102,7 @@ struct StageView: View {
             .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
             shiftControl("OCTAVA", value: model.current?.octaveShift ?? 0, down: { model.shiftOctave(-1) }, up: { model.shiftOctave(1) })
             transposeControl
+            TempoControl()
 
             Spacer(minLength: 4)
             HStack(spacing: 0) {
@@ -152,7 +153,7 @@ struct StageView: View {
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(GK.muted)
                 }
             }
-            .frame(width: 150, height: 52)
+            .frame(width: 128, height: 52)
             .background(GK.ground, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(shift == 0 ? Color.clear : GK.warn.opacity(0.6)))
             .contentShape(Rectangle())
@@ -396,19 +397,7 @@ struct StageView: View {
             .buttonStyle(.plain)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(white: 0.1)).frame(height: 1) }
 
-            HStack(spacing: 4) {
-                Text("REV").font(GK.mono(10))
-                Slider(value: Binding(get: { layer.insertReverb ?? 0 }, set: { value in
-                    guard var song = model.current else { return }
-                    var changed = song.layers[index]
-                    changed.insertReverb = value
-                    song.setLayer(changed, at: index)
-                    model.update(song)
-                }), in: 0...1)
-                .accessibilityLabel("Reverb del canal")
-            }
-            .padding(.horizontal, 6)
-            .frame(height: 28)
+            EffectSlots(index: index, layer: layer, color: color)
 
             VFader(value: Binding(get: { layer.volume }, set: { newValue in
                 guard var song = model.current else { return }

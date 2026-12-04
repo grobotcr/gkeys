@@ -19,7 +19,6 @@ final class AudioRig {
     private lazy var instrumentMix = AVAudioMixerNode()
     private lazy var filter = AVAudioUnitEQ(numberOfBands: 1)
     private lazy var reverb = AVAudioUnitReverb()
-    private lazy var channelReverbs = (0..<2).map { _ in (0..<8).map { _ in AVAudioUnitReverb() } }
     private lazy var drone = AVAudioUnitSampler()
     private lazy var droneMix = AVAudioMixerNode()
     private lazy var drums = AVAudioUnitSampler()
@@ -48,6 +47,16 @@ final class AudioRig {
     private var soundShifts = [Int](repeating: 0, count: 8)
     private var padShift = 0
     private var drumShift = 0
+    // Effects per channel and bank, and the MIDI effects' state.
+    private var chains: [[EffectChain]] = []
+    private var sounding = [[Int: [Int]]](repeating: [:], count: 8)   // input note → played notes
+    private var arpHeld = [[Int]](repeating: [], count: 8)             // notes held, in press order
+    private var arpInput = [[Int: Int]](repeating: [:], count: 8)      // input note → held note
+    private var arpPlaying = [Int?](repeating: nil, count: 8)
+    private var arpStep = [Int](repeating: 0, count: 8)
+    private var arpVelocity = [UInt8](repeating: 90, count: 8)
+    private var arpTimer: DispatchSourceTimer?
+    private var arpBPM = 0
     var onNotes: ((Int) -> Void)?
     var onError: ((String) -> Void)?
     var onRoute: ((AudioRouteInfo) -> Void)?
@@ -74,15 +83,11 @@ final class AudioRig {
             reverb.wetDryMix = 12
             for i in 0..<2 {
                 engine.attach(mixers[i])
-                for (index, sampler) in banks[i].enumerated() {
-                    let effect = channelReverbs[i][index]
+                for sampler in banks[i] {
                     engine.attach(sampler)
-                    engine.attach(effect)
-                    effect.loadFactoryPreset(.mediumHall)
-                    effect.wetDryMix = 0
-                    engine.connect(sampler, to: effect, format: nil)
-                    engine.connect(effect, to: mixers[i], format: nil)
+                    engine.connect(sampler, to: mixers[i], format: nil)
                 }
+                chains.append(banks[i].map { EffectChain(sampler: $0, destination: mixers[i]) })
                 engine.connect(mixers[i], to: instrumentMix, format: nil)
                 mixers[i].outputVolume = 0
             }
@@ -184,13 +189,14 @@ final class AudioRig {
         do {
             for index in 0..<8 {
                 hasSound[next][index] = try loadSampler(banks[next][index], layers[index].sound)
-                channelReverbs[next][index].wetDryMix = reverbMix(layers[index])
                 banks[next][index].volume = layers[index].isMuted ? 0 : Float(layers[index].volume)
             }
         } catch {
             DispatchQueue.main.async { [weak self] in self?.onError?("No se pudo cargar el sonido: \(error.localizedDescription)") }
             return
         }
+        applyEffects(bank: next, song: newSong)
+        stopMidiEffects()
         let old = currentBank
         let hadSong = song != nil
         song = newSong
@@ -246,17 +252,12 @@ final class AudioRig {
     func setCutoff(_ value: Double) {
         queue.async { [weak self] in self?.filter.bands[0].frequency = Float(max(500, min(18_000, value))) }
     }
-    private func reverbMix(_ layer: Layer) -> Float {
-        Float(max(0, min(1, layer.insertReverb ?? 0)) * 100)
-    }
-
     func updatePlayingSong(_ updated: Song) {
         queue.async { [weak self] in
             guard let self, self.song?.id == updated.id else { return }
             self.song = updated
-            for (index, layer) in updated.layers.enumerated() {
-                self.channelReverbs[self.currentBank][index].wetDryMix = self.reverbMix(layer)
-            }
+            self.applyEffects(bank: self.currentBank, song: updated)
+            if self.arpTimer != nil && self.arpBPM != updated.bpm { self.startArpTimer() }
         }
     }
     /// Loads the tonic pad's sound; a pad that is sounding keeps playing on the new sound.
@@ -293,6 +294,103 @@ final class AudioRig {
     }
 
     private func clampNote(_ value: Int) -> UInt8 { UInt8(min(127, max(0, value))) }
+
+    // MARK: - Effects
+
+    private func applyEffects(bank: Int, song: Song) {
+        guard chains.count == 2 else { return }
+        for (i, layer) in song.layers.enumerated() {
+            chains[bank][i].apply(layer.fx, bpm: song.bpm, engine: engine)
+        }
+    }
+
+    /// Notes to play for one key on one channel, after its MIDI effect.
+    private func expand(_ played: Int, input note: Int, effect: MIDIEffectType, song: Song) -> [Int] {
+        var notes = [played]
+        switch effect {
+        case .octaveUp: notes.append(played + 12)
+        case .octaveDown: notes.append(played - 12)
+        case .easyChord:
+            // A triad that belongs to the song's key (major scale); outside it, a major triad.
+            let scale = [0, 2, 4, 5, 7, 9, 11]
+            let degree = ((note - song.key) % 12 + 12) % 12
+            if let index = scale.firstIndex(of: degree) {
+                notes.append(played + (scale[(index + 2) % 7] - degree + 12) % 12)
+                notes.append(played + (scale[(index + 4) % 7] - degree + 12) % 12)
+            } else {
+                notes += [played + 4, played + 7]
+            }
+        case .none, .arpeggiator: break
+        }
+        return notes.filter { (0...127).contains($0) }
+    }
+
+    private func arpPress(_ layer: Int, input note: Int, played: Int, velocity: UInt8) {
+        arpInput[layer][note] = played
+        if !arpHeld[layer].contains(played) { arpHeld[layer].append(played) }
+        arpVelocity[layer] = velocity
+        if arpTimer == nil {
+            arpStep[layer] = 0
+            startArpTimer()
+            arpTick()
+        } else if arpHeld[layer].count == 1 {
+            arpStep[layer] = 0
+            arpTick(only: layer)
+        }
+    }
+
+    private func arpRelease(_ layer: Int, input note: Int) {
+        guard let played = arpInput[layer].removeValue(forKey: note) else { return }
+        if !arpInput[layer].values.contains(played) { arpHeld[layer].removeAll { $0 == played } }
+        if arpHeld[layer].isEmpty {
+            if let playing = arpPlaying[layer] { stop(layer, playing) }
+            arpPlaying[layer] = nil
+        }
+        if arpHeld.allSatisfy(\.isEmpty) { arpTimer?.cancel(); arpTimer = nil }
+    }
+
+    private func startArpTimer() {
+        arpTimer?.cancel()
+        let bpm = song?.bpm ?? 72
+        arpBPM = bpm
+        let step = 60.0 / Double(max(40, min(220, bpm))) / 4   // sixteenth notes
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        timer.schedule(deadline: .now() + step, repeating: step, leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.arpTick() }
+        timer.resume()
+        arpTimer = timer
+    }
+
+    private func arpTick(only: Int? = nil) {
+        for layer in 0..<8 where only == nil || only == layer {
+            let held = arpHeld[layer].sorted()
+            guard !held.isEmpty else { continue }
+            // Up through the held notes, then the same an octave higher.
+            let pattern = held + held.map { $0 + 12 }.filter { $0 <= 127 }
+            let next = pattern[arpStep[layer] % pattern.count]
+            arpStep[layer] += 1
+            if let playing = arpPlaying[layer] { stop(layer, playing) }
+            if hasSound[currentBank][layer] {
+                banks[currentBank][layer].startNote(UInt8(next), withVelocity: arpVelocity[layer], onChannel: 0)
+            }
+            arpPlaying[layer] = next
+        }
+    }
+
+    private func stop(_ layer: Int, _ note: Int) {
+        guard (0...127).contains(note) else { return }
+        for bank in banks { bank[layer].stopNote(UInt8(note), onChannel: 0) }
+    }
+
+    private func stopMidiEffects() {
+        arpTimer?.cancel(); arpTimer = nil
+        for layer in 0..<8 {
+            if let playing = arpPlaying[layer] { stop(layer, playing) }
+            arpPlaying[layer] = nil
+            arpHeld[layer] = []
+            arpInput[layer] = [:]
+        }
+    }
 
     /// Loads a sound; returns false when the channel has no sound (it then stays silent).
     @discardableResult
@@ -370,6 +468,8 @@ final class AudioRig {
                 if let key = droneKey { drone.stopNote(clampNote(key + offset + padShift * 12), onChannel: 0) }
             }
             droneKey = nil
+            stopMidiEffects()
+            for layer in 0..<8 { sounding[layer] = [:] }
             noteCount = 0
             DispatchQueue.main.async { [weak self] in self?.onNotes?(0) }
         }
@@ -416,8 +516,16 @@ final class AudioRig {
                 for (i, layer) in song.layers.enumerated()
                     where !layer.isMuted && layer.volume > 0 && note >= layer.lowKey && note <= layer.highKey {
                     let played = note + song.noteShift + layer.transpose + soundShifts[i] * 12
-                    if (0...127).contains(played) {
-                        if hasSound[currentBank][i] { banks[currentBank][i].startNote(UInt8(played), withVelocity: b, onChannel: channel) }
+                    let effect = layer.midiFx.isOn ? layer.midiFx.type : .none
+                    if effect == .arpeggiator {
+                        if (0...127).contains(played) { arpPress(i, input: note, played: played, velocity: b) }
+                        continue
+                    }
+                    let notes = expand(played, input: note, effect: effect, song: song)
+                    if let previous = sounding[i][note] { for n in previous { stop(i, n) } }
+                    sounding[i][note] = notes
+                    if hasSound[currentBank][i] {
+                        for n in notes { banks[currentBank][i].startNote(UInt8(n), withVelocity: b, onChannel: 0) }
                     }
                 }
                 noteCount += 1
@@ -437,9 +545,11 @@ final class AudioRig {
                 }
                 if let song {
                     for (i, layer) in song.layers.enumerated() {
-                        let played = note + noteShift[note] + layer.transpose + soundShifts[i] * 12
-                        if (0...127).contains(played) {
-                            for bank in banks { bank[i].stopNote(UInt8(played), onChannel: channel) }
+                        arpRelease(i, input: note)
+                        if let notes = sounding[i].removeValue(forKey: note) {
+                            for n in notes { stop(i, n) }
+                        } else {
+                            stop(i, note + noteShift[note] + layer.transpose + soundShifts[i] * 12)
                         }
                     }
                 }
@@ -447,14 +557,14 @@ final class AudioRig {
                 DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
             case 0xB0:
                 if a == 64 {
-                    for bank in banks { for sampler in bank { sampler.sendController(a, withValue: b, onChannel: channel) } }
+                    for bank in banks { for sampler in bank { sampler.sendController(a, withValue: b, onChannel: 0) } }
                 } else if a != 0 && a != 32 && a != 120 && a != 123 {
                     let event = MIDIEventInfo(kind: "cc", channel: Int(channel), number: Int(a), value: Int(b))
                     DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
                 }
             case 0xE0:
                 let bend = UInt16(a) | UInt16(b) << 7
-                for sampler in banks[currentBank] { sampler.sendPitchBend(bend, onChannel: channel) }
+                for sampler in banks[currentBank] { sampler.sendPitchBend(bend, onChannel: 0) }
             default: break  // Program changes never alter a live patch accidentally.
             }
         }

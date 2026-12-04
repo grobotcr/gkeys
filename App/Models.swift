@@ -32,6 +32,70 @@ struct Layer: Codable, Equatable {
     /// A preset from one of the user's SF2 files; nil means the built-in instrument.
     var sound: SoundRef? = nil
     var soundName: String { sound?.name ?? "Sin sonido" }
+    /// Three audio effect slots and one MIDI effect slot (optional for older sessions).
+    var effects: [EffectSlot]? = nil
+    var midiEffect: MIDIEffectSlot? = nil
+    var fx: [EffectSlot] {
+        // The single channel reverb of version 0.15 becomes the first effect.
+        if effects == nil, let amount = insertReverb, amount > 0 {
+            return [EffectSlot(type: .hall, isOn: true, mix: amount), EffectSlot(), EffectSlot()]
+        }
+        let saved = effects ?? []
+        return (0..<3).map { $0 < saved.count ? saved[$0] : EffectSlot() }
+    }
+    var midiFx: MIDIEffectSlot { midiEffect ?? MIDIEffectSlot() }
+}
+
+enum EffectType: String, Codable, CaseIterable, Identifiable {
+    case none, chorus, delay, hall, space, shimmer, bitcrusher
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: "Vacío"
+        case .chorus: "Chorus"
+        case .delay: "Delay"
+        case .hall: "Reverb Sala"
+        case .space: "Reverb Espacial"
+        case .shimmer: "Shimmer"
+        case .bitcrusher: "Bitcrusher"
+        }
+    }
+    var defaultMix: Double {
+        switch self {
+        case .chorus: 0.5
+        case .delay: 0.3
+        case .hall: 0.35
+        case .space: 0.45
+        case .shimmer: 0.4
+        case .bitcrusher: 0.5
+        case .none: 0
+        }
+    }
+}
+
+struct EffectSlot: Codable, Equatable {
+    var type: EffectType = .none
+    var isOn: Bool = true
+    var mix: Double = 0.35
+}
+
+enum MIDIEffectType: String, Codable, CaseIterable, Identifiable {
+    case none, octaveUp, octaveDown, easyChord, arpeggiator
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: "Vacío"
+        case .octaveUp: "Octava arriba"
+        case .octaveDown: "Octava abajo"
+        case .easyChord: "Acorde fácil"
+        case .arpeggiator: "Arpegiador"
+        }
+    }
+}
+
+struct MIDIEffectSlot: Codable, Equatable {
+    var type: MIDIEffectType = .none
+    var isOn: Bool = true
 }
 
 struct Song: Identifiable, Codable, Equatable {
@@ -44,6 +108,9 @@ struct Song: Identifiable, Codable, Equatable {
     var notes: String? = nil
     var octave: Int? = nil
     var transpose: Int? = nil
+    /// Beats per minute for the delay and the arpeggiator.
+    var tempo: Int? = nil
+    var bpm: Int { tempo ?? 72 }
     var octaveShift: Int { octave ?? 0 }
     var transposeShift: Int { transpose ?? 0 }
     /// Semitones added to every played note.
