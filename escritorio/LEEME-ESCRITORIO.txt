@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.23
+G-KEYS PARA MAC Y WINDOWS · prueba 0.24
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -156,3 +156,12 @@ NOVEDADES 0.23
 - Pantallas pequeñas (por ejemplo 1366 x 768): G-KEYS ajusta solo el tamaño de
   toda la interfaz para que quepa en la pantalla.
 - Menú (☰) > Tamaño de la interfaz: Automático o un tamaño fijo (60% a 125%).
+
+NOVEDADES 0.24
+- Llevar tus canciones a otra computadora o tablet: menú (☰) > Exportar
+  sesión… guarda un archivo .gkeys con todas tus canciones, ajustes, controles
+  MIDI y los sonidos de los pads de efectos. En la otra: menú (☰) > Importar
+  sesión… Los sonidos (SF2, SFZ, WAV) no van dentro del archivo: copia tus
+  carpetas de sonidos a la otra computadora y agrégalas a la biblioteca;
+  G-KEYS encuentra cada sonido por su nombre de archivo aunque esté en otra
+  carpeta o en otra unidad.

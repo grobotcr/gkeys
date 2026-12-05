@@ -193,4 +193,6 @@ Session starterSession();
 juce::File dataFolder();
 Session loadSession();
 bool saveSession (const Session&);
+Session loadSessionFrom (const juce::File&);
+juce::String sessionToJson (const Session&);
 } // namespace gk

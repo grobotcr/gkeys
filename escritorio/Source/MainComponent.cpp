@@ -258,7 +258,12 @@ MainComponent::MainComponent()
             for (int i = 0; i < 8; ++i) strips[i]->setLayer (song->layers[(size_t) i], engine.layerStatus (i));
     };
 
-    library.onChanged = [this] { libraryView.refreshEntries(); };
+    library.onChanged = [this]
+    {
+        libraryView.refreshEntries();
+        // Sounds that live at another path on this computer are found again.
+        if (relinkSounds()) { save(); applyWholeSession(); }
+    };
     libraryView.setFolders (session.libraryFolders);
     libraryView.onClose = [this] { libraryView.setVisible (false); };
     libraryView.onAudition = [this] (const gk::SoundRef& ref) { engine.auditionSound (ref); };
@@ -1176,6 +1181,164 @@ void MainComponent::applyInterfaceScale (bool resizeWindow)
    #endif
 }
 
+void MainComponent::applyWholeSession()
+{
+    engine.setMaster (session.master);
+    engine.setPadLevel (session.padVolume);
+    engine.setReverb (session.reverb);
+    engine.setCutoff (session.cutoff);
+    engine.setPadSound (session.padSound);
+    engine.setDrumSound (session.drumSound);
+    engine.setDrumVolume (session.drumVolume);
+    engine.setFxLevel (session.fxVolume);
+    for (int k = 0; k < 12; ++k)
+    {
+        const auto& pad = session.fxPads[(size_t) k];
+        engine.loadFx (k, pad.isEmpty() ? juce::File() : juce::File (pad.path));
+        engine.setFxPadVolume (k, pad.volume);
+    }
+    if (auto* song = current()) engine.loadSong (*song);
+    pushRouting();
+    pushShifts();
+    refresh();
+    refreshFx();
+}
+
+bool MainComponent::relinkSounds()
+{
+    // Index the library by file name (SF2, SFZ, single audio files) and by folder
+    // name (sample folders), so a sound saved on another computer is found here.
+    std::map<juce::String, juce::String> byName;
+    for (auto& e : library.entries())
+    {
+        juce::File f (e.ref.path);
+        byName[(e.ref.kind + "|" + f.getFileName()).toLowerCase()] = e.ref.path;
+    }
+    bool changed = false;
+    auto fix = [&] (gk::SoundRef& ref)
+    {
+        if (ref.kind.isEmpty() || ref.path.isEmpty()) return;
+        juce::File f (ref.path);
+        if (f.exists()) return;
+        auto it = byName.find ((ref.kind + "|" + f.getFileName()).toLowerCase());
+        if (it == byName.end() || it->second == ref.path) return;
+        ref.path = it->second;
+        changed = true;
+    };
+    for (auto& song : session.songs)
+        for (auto& layer : song.layers) fix (layer.sound);
+    fix (session.padSound);
+    fix (session.drumSound);
+    // Effect pads: look in this computer's Efectos folder.
+    for (auto& pad : session.fxPads)
+    {
+        if (pad.isEmpty() || juce::File (pad.path).existsAsFile()) continue;
+        auto here = gk::effectsFolder().getChildFile (juce::File (pad.path).getFileName());
+        if (here.existsAsFile()) { pad.path = here.getFullPathName(); changed = true; }
+    }
+    return changed;
+}
+
+void MainComponent::exportSession()
+{
+    sessionChooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Guardar la sesión de G-KEYS"),
+                                                          juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                              .getChildFile ("Sesion G-KEYS.gkeys"),
+                                                          "*.gkeys");
+    juce::Component::SafePointer<MainComponent> safe (this);
+    sessionChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                     | juce::FileBrowserComponent::warnAboutOverwriting,
+                                 [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        auto target = fc.getResult();
+        if (target == juce::File()) return;
+        target = target.withFileExtension ("gkeys");
+        // A zip with the session and the effect pads' audio (the sound libraries
+        // are too big: they are found again on the other computer by file name).
+        juce::ZipFile::Builder zip;
+        const auto json = gk::sessionToJson (safe->session);
+        zip.addEntry (new juce::MemoryInputStream (json.toRawUTF8(), json.getNumBytesAsUTF8(), true), 9, "sesion.json", juce::Time::getCurrentTime());
+        for (auto& pad : safe->session.fxPads)
+        {
+            juce::File f (pad.path);
+            if (! pad.isEmpty() && f.existsAsFile()) zip.addFile (f, 9, "Efectos/" + f.getFileName());
+        }
+        target.deleteFile();
+        juce::FileOutputStream out (target);
+        const bool ok = out.openedOk() && zip.writeToStream (out, nullptr);
+        out.flush();
+        juce::AlertWindow::showMessageBoxAsync (ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon, "G-KEYS",
+            ok ? juce::String::fromUTF8 ("Sesión guardada en:\n") + target.getFullPathName()
+                   + juce::String::fromUTF8 ("\n\nEn la otra computadora: menú ☰ > Importar sesión…\nLos sonidos (SF2, SFZ, WAV) no van dentro: copia tus carpetas de sonidos y agrégalas a la biblioteca allá.")
+               : juce::String::fromUTF8 ("No se pudo guardar la sesión."));
+    });
+}
+
+void MainComponent::importSession()
+{
+    sessionChooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Abrir una sesión de G-KEYS"),
+                                                          juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                          "*.gkeys;*.json");
+    juce::Component::SafePointer<MainComponent> safe (this);
+    sessionChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                 [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        auto file = fc.getResult();
+        if (! file.existsAsFile()) return;
+        auto temp = juce::File::createTempFile ("json");
+        if (file.hasFileExtension ("json")) file.copyFileTo (temp);
+        else
+        {
+            juce::ZipFile zip (file);
+            for (int i = 0; i < zip.getNumEntries(); ++i)
+            {
+                const auto* entry = zip.getEntry (i);
+                std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (i));
+                if (in == nullptr) continue;
+                juce::File target = entry->filename == "sesion.json" ? temp
+                                  : entry->filename.startsWith ("Efectos/") ? gk::effectsFolder().getChildFile (entry->filename.fromFirstOccurrenceOf ("/", false, false))
+                                  : juce::File();
+                if (target == juce::File()) continue;
+                target.deleteFile();
+                juce::FileOutputStream out (target);
+                if (out.openedOk()) out.writeFromInputStream (*in, -1);
+            }
+        }
+        auto imported = gk::loadSessionFrom (temp);
+        temp.deleteFile();
+        if (imported.songs.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "G-KEYS",
+                                                    juce::String::fromUTF8 ("Ese archivo no tiene una sesión de G-KEYS."));
+            return;
+        }
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, juce::String::fromUTF8 ("Importar sesión"),
+            juce::String::fromUTF8 ("Se reemplazarán tus canciones y ajustes de esta computadora por los de la sesión importada (")
+                + juce::String ((int) imported.songs.size()) + juce::String::fromUTF8 (" canciones). ¿Continuar?"),
+            "Importar", "Cancelar", nullptr,
+            juce::ModalCallbackFunction::create ([safe, imported] (int result) mutable
+            {
+                if (safe == nullptr || result == 0) return;
+                // Keep this computer's library folders and add the imported ones.
+                juce::StringArray folders;
+                for (auto& folder : imported.libraryFolders) if (juce::File (folder).isDirectory()) folders.add (folder);
+                for (auto& folder : safe->session.libraryFolders) folders.addIfNotAlreadyThere (folder);
+                imported.libraryFolders = folders;
+                if (platform::isAndroid) imported.libraryFolders = safe->session.libraryFolders;
+                imported.interfaceScale = safe->session.interfaceScale;
+                safe->session = imported;
+                safe->relinkSounds();
+                safe->save();
+                safe->library.setFolders (safe->session.libraryFolders, safe->session.hiddenSounds, safe->session.libraryFiles);
+                safe->libraryView.setFolders (safe->session.libraryFolders);
+                safe->applyWholeSession();
+                safe->setPadPanelMode (safe->session.padPanelMode);
+            }));
+    });
+}
+
 void MainComponent::showMenu()
 {
     juce::PopupMenu menu;
@@ -1184,6 +1347,9 @@ void MainComponent::showMenu()
     menu.addItem (1, juce::String::fromUTF8 ("Salida de audio…"));
     menu.addItem (2, juce::String::fromUTF8 ("Controles MIDI…"));
     menu.addItem (3, juce::String::fromUTF8 ("Editar canción y sonidos…"), current() != nullptr);
+    menu.addSeparator();
+    menu.addItem (6, juce::String::fromUTF8 ("Exportar sesión…"));
+    menu.addItem (7, juce::String::fromUTF8 ("Importar sesión…"));
    #if ! JUCE_ANDROID
     juce::PopupMenu sizes;
     sizes.addItem (200, juce::String::fromUTF8 ("Automático (ajustar a la pantalla)"), true, session.interfaceScale == 0);
@@ -1204,6 +1370,8 @@ void MainComponent::showMenu()
         if (r == 2) openMidiLearn();
         if (r == 3) openEditor();
         if (r == 4) openLibrary (0);
+        if (r == 6) exportSession();
+        if (r == 7) importSession();
         if (r == 5)
         {
             session.hiddenSounds.clear();

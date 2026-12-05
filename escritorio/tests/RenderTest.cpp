@@ -126,6 +126,48 @@ int main (int argc, char** argv)
         if (! ok) ++failures;
     }
 
+    // A session written to a file and read back keeps everything.
+    {
+        gk::Session original;
+        gk::Song song;
+        song.title = "Prueba de sesión";
+        song.tempo = 84;
+        song.layers[0].sound = { "sf2", "/no/existe/Piano.sf2", 3, "Piano" };
+        song.layers[0].effects[0] = gk::effectDefaults (gk::fxRotator);
+        song.layers[0].envelopeOn = true;
+        song.layers[0].attack = 0.4;
+        original.songs.push_back (song);
+        original.fxPads[2].path = "/no/existe/Clap.wav";
+        original.fxPads[2].name = "Clap";
+        auto temp = juce::File::createTempFile ("json");
+        temp.replaceWithText (gk::sessionToJson (original));
+        auto loaded = gk::loadSessionFrom (temp);
+        temp.deleteFile();
+        const bool ok = loaded.songs.size() == 1 && loaded.songs[0].title == song.title && loaded.songs[0].tempo == 84
+                        && loaded.songs[0].layers[0].sound.preset == 3 && loaded.songs[0].layers[0].effects[0].type == gk::fxRotator
+                        && loaded.songs[0].layers[0].envelopeOn && std::abs (loaded.songs[0].layers[0].attack - 0.4) < 1e-9
+                        && loaded.fxPads[2].name == "Clap";
+        // The same through a .gkeys zip.
+        auto zipFile = juce::File::createTempFile ("gkeys");
+        {
+            juce::ZipFile::Builder zip;
+            const auto json = gk::sessionToJson (original);
+            zip.addEntry (new juce::MemoryInputStream (json.toRawUTF8(), json.getNumBytesAsUTF8(), true), 9, "sesion.json", juce::Time::getCurrentTime());
+            juce::FileOutputStream out (zipFile);
+            zip.writeToStream (out, nullptr);
+        }
+        juce::ZipFile reader (zipFile);
+        std::unique_ptr<juce::InputStream> in (reader.createStreamForEntry (0));
+        auto back = juce::File::createTempFile ("json");
+        { juce::FileOutputStream out (back); if (in != nullptr) out.writeFromInputStream (*in, -1); }
+        const bool zipOk = gk::loadSessionFrom (back).songs.size() == 1;
+        back.deleteFile();
+        zipFile.deleteFile();
+        std::cout << (ok && zipOk ? "OK    " : "FALLA ") << "exportar e importar la sesion\n";
+        if (! zipOk) ++failures;
+        if (! ok) ++failures;
+    }
+
     std::cout << "nota c#4=" << sources::parseNoteName ("c#4") << " Db3=" << sources::parseNoteName ("Db3")
               << " A0=" << sources::parseNoteName ("A0") << " bb2=" << sources::parseNoteName ("bb2") << "\n";
     if (sources::parseNoteName ("c#4") != 61 || sources::parseNoteName ("Db3") != 49 || sources::parseNoteName ("A0") != 21

@@ -457,9 +457,10 @@ static Layer layerFromVar (const juce::var& v, Layer fallback)
     return l;
 }
 
-Session loadSession()
+Session loadSession() { return loadSessionFrom (dataFolder().getChildFile ("sesion.json")); }
+
+Session loadSessionFrom (const juce::File& file)
 {
-    auto file = dataFolder().getChildFile ("sesion.json");
     auto root = juce::JSON::parse (file);
     if (! root.isObject()) return starterSession();
 
@@ -554,6 +555,11 @@ Session loadSession()
 
 bool saveSession (const Session& s)
 {
+    return dataFolder().getChildFile ("sesion.json").replaceWithText (sessionToJson (s));
+}
+
+juce::String sessionToJson (const Session& s)
+{
     auto* root = new juce::DynamicObject();
     juce::Array<juce::var> songs;
     for (auto& song : s.songs)
@@ -632,6 +638,6 @@ bool saveSession (const Session& s)
     pad->setProperty ("preset", s.padSound.preset);
     pad->setProperty ("name", s.padSound.name);
     root->setProperty ("padSound", juce::var (pad));
-    return dataFolder().getChildFile ("sesion.json").replaceWithText (juce::JSON::toString (juce::var (root)));
+    return juce::JSON::toString (juce::var (root));
 }
 } // namespace gk

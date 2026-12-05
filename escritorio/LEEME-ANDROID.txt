@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.23
+G-KEYS PARA TABLET ANDROID · prueba 0.24
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -135,3 +135,12 @@ NOVEDADES 0.22
   al toque (en 0 todas las notas suenan igual) y Envolvente AHDSR (Ataque,
   Hold, Decay, Sustain, Release) para entradas suaves y colas largas.
   "Editar canción…" sigue ahí.
+
+NOVEDADES 0.24
+- Llevar tus canciones a otra computadora o tablet: menú (☰) > Exportar
+  sesión… guarda un archivo .gkeys con todas tus canciones, ajustes, controles
+  MIDI y los sonidos de los pads de efectos. En la otra: menú (☰) > Importar
+  sesión… Los sonidos (SF2, SFZ, WAV) no van dentro del archivo: copia tus
+  carpetas de sonidos a la otra computadora y agrégalas a la biblioteca;
+  G-KEYS encuentra cada sonido por su nombre de archivo aunque esté en otra
+  carpeta o en otra unidad.

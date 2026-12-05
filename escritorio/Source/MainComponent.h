@@ -49,6 +49,12 @@ private:
     void setTempo (int bpm);
     void showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea);
     void showChannelOptions (int layer, juce::Rectangle<int> screenArea);
+    // Moving the session to another computer.
+    void exportSession();
+    void importSession();
+    void applyWholeSession();
+    bool relinkSounds();                    // finds moved sounds by file name in the library
+    std::unique_ptr<juce::FileChooser> sessionChooser;
     void editLayer (int layer, std::function<void (gk::Layer&)> change);
     std::vector<double> tapTimes;
     void setShowingNotes (bool);
