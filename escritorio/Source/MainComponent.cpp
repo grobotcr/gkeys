@@ -130,6 +130,35 @@ MainComponent::MainComponent()
 
     for (int k = 0; k < 12; ++k)
     {
+        auto* f = fxButtons.add (new FxPadButton());
+        f->number = k + 1;
+        f->onTap = [this, k] { tapFx (k); };
+        f->onMenu = [this, k] { showFxMenu (k); };
+        f->setTitle ("Efecto " + juce::String (k + 1));
+        addChildComponent (f);
+    }
+    for (auto* b : { &padsModeButton, &fxModeButton })
+    {
+        b->fontSize = 11.0f;
+        b->radius = 5.0f;
+        addAndMakeVisible (b);
+    }
+    padsModeButton.onClick = [this] { setPadPanelMode (0); };
+    fxModeButton.onClick = [this] { setPadPanelMode (1); };
+    fxLevelFader.fill = GK::accent;
+    fxLevelFader.setValue (session.fxVolume);
+    fxLevelFader.onChange = [this] (double v) { session.fxVolume = v; engine.setFxLevel (v); save(); repaint (padPanel); };
+    addChildComponent (fxLevelFader);
+    engine.setFxLevel (session.fxVolume);
+    for (int k = 0; k < 12; ++k)
+    {
+        const auto& pad = session.fxPads[(size_t) k];
+        if (! pad.isEmpty()) { engine.loadFx (k, juce::File (pad.path)); engine.setFxPadVolume (k, pad.volume); }
+    }
+    engine.onFxChanged = [this] { refreshFx(); };
+
+    for (int k = 0; k < 12; ++k)
+    {
         auto* b = padKeys.add (new FlatButton (gk::noteName (k)));
         b->fontSize = 15.0f;
         b->radius = 5.0f;
@@ -319,7 +348,8 @@ MainComponent::MainComponent()
     refresh();
     setWantsKeyboardFocus (true);
     setSize (1180, 796);
-    startTimer (1000);
+    startTimer (200);
+    setPadPanelMode (session.padPanelMode);
 
     if (engine.errorText.isNotEmpty())
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Revisa el audio", engine.errorText);
@@ -808,6 +838,7 @@ void MainComponent::handleEvent (const gk::MidiEventInfo& e)
         else if (action == "padVolume") { session.padVolume = amount * 0.6; padLevel.setValue (session.padVolume); engine.setPadLevel (session.padVolume); }
         else if (action == "reverb") { session.reverb = amount; reverb.setValue (amount); engine.setReverb (amount); }
         else if (action == "brightness") { session.cutoff = 500.0 + amount * 17500.0; brightness.setValue (session.cutoff); engine.setCutoff (session.cutoff); }
+        else if (action == "fxVolume") { session.fxVolume = amount; fxLevelFader.setValue (amount); engine.setFxLevel (amount); }
         else if (const int layer = gk::actionLayer (action); layer >= 0)
         {
             if (auto* song = current()) { auto copy = *song; copy.layers[(size_t) layer].volume = amount; update (copy, false); }
@@ -833,6 +864,7 @@ void MainComponent::handleEvent (const gk::MidiEventInfo& e)
     else if (action == "transposeDown") shiftTranspose (-1);
     else if (action == "transposeUp") shiftTranspose (1);
     else if (action == "panic") { padKey = -1; engine.panic(); refresh(); }
+    else if (const int pad = gk::actionFx (action); pad >= 0) tapFx (pad);
     else if (const int layer = gk::actionMute (action); layer >= 0)
     {
         if (auto* song = current())
@@ -846,8 +878,140 @@ void MainComponent::handleEvent (const gk::MidiEventInfo& e)
 
 void MainComponent::timerCallback()
 {
+    // Pads that finished playing.
+    for (int k = 0; k < 12; ++k)
+        if (fxButtons[k]->playing != engine.fxIsPlaying (k)) { refreshFx(); break; }
+    if (++timerTicks % 5 != 0) return;
     midiStatus.setButtonText (engine.midiInputCount() > 0 ? "MIDI conectado" : "Sin MIDI");
     audioStatus.setButtonText (engine.deviceManager.getCurrentAudioDevice() != nullptr ? engine.outputName() : "Sin audio");
+}
+
+void MainComponent::setPadPanelMode (int mode)
+{
+    session.padPanelMode = mode;
+    const bool fxMode = mode == 1;
+    for (auto* b : padKeys) b->setVisible (! fxMode);
+    padSoundButton.setVisible (! fxMode);
+    padLevel.setVisible (! fxMode);
+    for (auto* f : fxButtons) f->setVisible (fxMode);
+    fxLevelFader.setVisible (fxMode);
+    padsModeButton.fill = fxMode ? GK::well : GK::accent;
+    padsModeButton.ink = fxMode ? GK::muted : GK::onAccent;
+    fxModeButton.fill = fxMode ? GK::accent : GK::well;
+    fxModeButton.ink = fxMode ? GK::onAccent : GK::muted;
+    padsModeButton.repaint();
+    fxModeButton.repaint();
+    save();
+    resized();
+    refreshFx();
+    repaint();
+}
+
+void MainComponent::refreshFx()
+{
+    for (int k = 0; k < 12; ++k)
+    {
+        auto* f = fxButtons[k];
+        const auto& pad = session.fxPads[(size_t) k];
+        f->name = pad.name;
+        f->loops = pad.loops;
+        f->playing = engine.fxIsPlaying (k);
+        f->repaint();
+    }
+    repaint (padPanel);
+}
+
+void MainComponent::tapFx (int pad)
+{
+    const auto& p = session.fxPads[(size_t) pad];
+    if (p.isEmpty()) { chooseFxFile (pad); return; }
+    if (p.loops && engine.fxIsPlaying (pad)) engine.stopFx (pad, 1.5);
+    else engine.playFx (pad, p.loops);
+    refreshFx();
+}
+
+void MainComponent::chooseFxFile (int pad)
+{
+    fxChooser = std::make_unique<juce::FileChooser> (juce::String::fromUTF8 ("Elige un sonido para el efecto ") + juce::String (pad + 1),
+                                                     juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a");
+    juce::Component::SafePointer<MainComponent> safe (this);
+    fxChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                            [safe, pad] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        const auto url = fc.getURLResult();
+        if (url.isEmpty()) return;
+        // Copy it into the G-KEYS "Efectos" folder so it stays available.
+        auto name = url.isLocalFile() ? url.getLocalFile().getFileName() : url.getFileName();
+        name = juce::URL::removeEscapeChars (name);
+        if (name.isEmpty()) name = "efecto-" + juce::String (pad + 1) + ".wav";
+        auto target = gk::effectsFolder().getChildFile (name);
+        if (! target.existsAsFile())
+        {
+            bool copied = false;
+            if (url.isLocalFile()) copied = url.getLocalFile().copyFileTo (target);
+            else if (auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)))
+            {
+                juce::FileOutputStream out (target);
+                copied = out.openedOk() && out.writeFromInputStream (*in, -1) > 0;
+            }
+            if (! copied)
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "G-KEYS",
+                                                        "No se pudo copiar el sonido " + name);
+                return;
+            }
+        }
+        auto& p = safe->session.fxPads[(size_t) pad];
+        p.path = target.getFullPathName();
+        p.name = target.getFileNameWithoutExtension();
+        safe->engine.loadFx (pad, target);
+        safe->engine.setFxPadVolume (pad, p.volume);
+        safe->save();
+        safe->refreshFx();
+    });
+}
+
+void MainComponent::showFxMenu (int pad)
+{
+    const auto& p = session.fxPads[(size_t) pad];
+    juce::PopupMenu menu;
+    menu.addItem (1, p.isEmpty() ? juce::String::fromUTF8 ("Elegir sonido…") : juce::String::fromUTF8 ("Cambiar sonido…"));
+    if (! p.isEmpty())
+    {
+        menu.addItem (2, "Repetir en bucle", true, p.loops);
+        juce::PopupMenu volume;
+        for (int v : { 25, 50, 75, 100 })
+            volume.addItem (100 + v, juce::String (v) + "%", true, juce::roundToInt (p.volume * 100.0) == v);
+        menu.addSubMenu ("Volumen del pad", volume);
+        menu.addSeparator();
+        menu.addItem (3, "Quitar");
+    }
+    juce::Component::SafePointer<MainComponent> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fxButtons[pad]), [safe, pad] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& p = safe->session.fxPads[(size_t) pad];
+        if (r == 1) { safe->chooseFxFile (pad); return; }
+        if (r == 2)
+        {
+            p.loops = ! p.loops;
+            if (! p.loops) safe->engine.stopFx (pad, 0.6);
+        }
+        else if (r == 3)
+        {
+            safe->engine.stopFx (pad, 0.2);
+            safe->engine.loadFx (pad, {});
+            p = gk::FxPad();
+        }
+        else if (r > 100)
+        {
+            p.volume = (r - 100) / 100.0;
+            safe->engine.setFxPadVolume (pad, p.volume);
+        }
+        safe->save();
+        safe->refreshFx();
+    });
 }
 
 // MARK: - Menus and dialogs
@@ -996,7 +1160,9 @@ void MainComponent::resized()
     audioStatus.setBounds (statusRow);
     left.removeFromBottom (8);
 
-    padPanel = left.removeFromBottom (12 + 18 + 8 + 40 + 10 + 93 + 10 + 44 + 12);
+    const bool fxMode = session.padPanelMode == 1;
+    padPanel = left.removeFromBottom (fxMode ? 12 + 28 + 8 + 3 * 56 + 2 * 5 + 6 + 44 + 12
+                                             : 12 + 28 + 8 + 40 + 10 + 93 + 10 + 44 + 12);
     left.removeFromBottom (8);
     setlistPanel = left;
     addButton.setBounds (setlistPanel.getRight() - 96, setlistPanel.getY() + 2, 92, 40);
@@ -1004,8 +1170,22 @@ void MainComponent::resized()
     songList.setSize (songViewport.getMaximumVisibleWidth(), songList.getHeight());
     {
         auto p = padPanel.reduced (12);
-        padStatusArea = p.removeFromTop (18);
+        padStatusArea = p.removeFromTop (28);
+        {
+            auto header = padStatusArea;
+            padsModeButton.setBounds (header.removeFromLeft (70));
+            header.removeFromLeft (4);
+            fxModeButton.setBounds (header.removeFromLeft (86));
+        }
         p.removeFromTop (8);
+        if (fxMode)
+        {
+            const int w = (p.getWidth() - 3 * 5) / 4;
+            for (int k = 0; k < 12; ++k)
+                fxButtons[k]->setBounds (p.getX() + (k % 4) * (w + 5), p.getY() + (k / 4) * 61, w, 56);
+            p.removeFromTop (3 * 56 + 2 * 5 + 6);
+            fxLevelFader.setBounds (p.removeFromTop (44).withTrimmedLeft (50).withTrimmedRight (34));
+        }
         padSoundButton.setBounds (p.removeFromTop (40));
         p.removeFromTop (10);
         auto grid = p.removeFromTop (93);
@@ -1130,18 +1310,31 @@ void MainComponent::paint (juce::Graphics& g)
 
     // Tonic pad
     GK::panelBox (g, padPanel);
-    GK::label (g, "PAD DE TONALIDAD", padStatusArea);
     g.setFont (GK::mono (11.0f));
-    g.setColour (padKey >= 0 ? GK::accent : juce::Colour (0xff8a8a8a));
-    g.drawText (padKey >= 0 ? juce::String::fromUTF8 ("SONANDO · ") + gk::noteName (padKey) : "DETENIDO", padStatusArea,
-                juce::Justification::centredRight);
+    if (session.padPanelMode == 1)
     {
-        auto lv = padLevel.getBounds();
+        int playing = 0;
+        for (auto* f : fxButtons) playing += f->playing ? 1 : 0;
+        if (playing > 0)
+        {
+            g.setColour (GK::accent);
+            g.drawText (juce::String::fromUTF8 ("SONANDO · ") + juce::String (playing), padStatusArea, juce::Justification::centredRight);
+        }
+    }
+    else
+    {
+        g.setColour (padKey >= 0 ? GK::accent : juce::Colour (0xff8a8a8a));
+        g.drawText (padKey >= 0 ? juce::String::fromUTF8 ("SONANDO · ") + gk::noteName (padKey) : "DETENIDO", padStatusArea,
+                    juce::Justification::centredRight);
+    }
+    {
+        const bool fxMode = session.padPanelMode == 1;
+        auto lv = fxMode ? fxLevelFader.getBounds() : padLevel.getBounds();
         GK::label (g, "NIVEL", lv.withX (padPanel.getX() + 12).withWidth (44));
         g.setColour (GK::text);
         g.setFont (GK::mono (13.0f));
-        g.drawText (juce::String (juce::roundToInt (session.padVolume * 100.0)), lv.withX (lv.getRight()).withWidth (30),
-                    juce::Justification::centredRight);
+        g.drawText (juce::String (juce::roundToInt ((fxMode ? session.fxVolume : session.padVolume) * 100.0)),
+                    lv.withX (lv.getRight()).withWidth (30), juce::Justification::centredRight);
     }
 
     // Mixer or notes

@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.18
+G-KEYS PARA TABLET ANDROID · prueba 0.19
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -101,3 +101,16 @@ NOVEDADES 0.18
   arriba y la lista de efectos abajo. La perilla de la tira es la primera del
   panel. doble toque en una perilla la devuelve a su valor normal.
 - Arpegiador: elige la velocidad (1/4, 1/8, 1/8 tresillo o 1/16) en su panel.
+
+NOVEDADES 0.19
+- El panel del pad tiene dos modos: PADS (pad de tonalidad) y EFECTOS.
+- EFECTOS: 12 recuadros para tus sonidos de efecto (claps, triángulo,
+  platillo en crescendo, lluvia, cascabeles…). G-KEYS no trae sonidos: toca un
+  recuadro vacío (+) y elige un archivo WAV, AIFF, FLAC o MP3; se copia a la
+  carpeta G-KEYS/Efectos.
+  Toca el recuadro para que suene. mantén presionado para: cambiar el sonido, "Repetir en
+  bucle" (sigue sonando hasta que lo vuelves a tocar, y se apaga suave),
+  volumen del pad o quitarlo. NIVEL ajusta el volumen de todos los efectos.
+- Pads físicos: en Controles MIDI, sección PADS DE EFECTOS, toca "Efecto 1…12"
+  y luego el pad del Oxygen que quieras. También "Volumen de los efectos" para
+  una perilla o fader.

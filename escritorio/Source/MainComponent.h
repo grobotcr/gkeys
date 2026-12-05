@@ -32,6 +32,17 @@ private:
     int soundOctave (const gk::SoundRef&) const;
     void transposeTo (int key);
     void showTransposeMenu();
+    // Sound-effect pads (the pad panel's second mode).
+    void setPadPanelMode (int mode);
+    void tapFx (int pad);
+    void showFxMenu (int pad);
+    void chooseFxFile (int pad);
+    void refreshFx();
+    juce::OwnedArray<FxPadButton> fxButtons;
+    FlatButton padsModeButton { "PADS" }, fxModeButton { "EFECTOS" };
+    Fader fxLevelFader { false };
+    std::unique_ptr<juce::FileChooser> fxChooser;
+    int timerTicks = 0;
     void showTempoMenu();
     void setTempo (int bpm);
     void showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea);

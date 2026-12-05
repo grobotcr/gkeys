@@ -59,6 +59,7 @@ final class PerformanceModel: ObservableObject {
         rig.onEvent = { [weak self] event in self?.handleEvent(event) }
         rig.onNotes = { [weak self] count in self?.activeNotes = count }
         rig.onError = { [weak self] message in self?.error = message }
+        rig.onFxPlaying = { [weak self] playing in self?.fxPlaying = playing }
         rig.onRoute = { [weak self] route in self?.audioRoute = route }
         let audioRig = rig
         midi = MIDIInput { [weak audioRig] bytes in audioRig?.receive(bytes) }
@@ -72,6 +73,10 @@ final class PerformanceModel: ObservableObject {
         pushShifts()
         rig.setMaster(session.master)
         rig.setPadLevel(session.padVolume)
+        rig.setFxLevel(session.fxVolume ?? 0.8)
+        for (index, pad) in session.effectPads.enumerated() where !pad.isEmpty {
+            rig.setFxPad(index, url: fxURL(pad), volume: pad.volume)
+        }
         rig.setReverb(session.reverbAmount ?? 0.12)
         rig.setCutoff(session.cutoffHz ?? 18_000)
         rig.setBuffer(milliseconds: session.bufferMilliseconds)
@@ -162,6 +167,76 @@ final class PerformanceModel: ObservableObject {
         rig.setMaster(level)
         save()
     }
+    // MARK: - Sound-effect pads
+
+    @Published var fxPlaying: Set<Int> = []
+
+    static var effectsFolder: URL {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Efectos")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    func fxURL(_ pad: FXPad) -> URL? { pad.file.map { Self.effectsFolder.appendingPathComponent($0) } }
+
+    private func setPads(_ change: (inout [FXPad]) -> Void) {
+        var pads = session.effectPads
+        change(&pads)
+        session.fxPads = pads
+        save()
+    }
+
+    func setPadPanelMode(_ mode: Int) { session.padPanelMode = mode; save() }
+
+    /// Copies a file picked in the Files app into Documents/Efectos and puts it on a pad.
+    func assignFx(_ index: Int, from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        let target = Self.effectsFolder.appendingPathComponent(name)
+        do {
+            if !FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.copyItem(at: url, to: target)
+            }
+        } catch {
+            self.error = "No se pudo copiar \(name): \(error.localizedDescription)"
+            return
+        }
+        setPads { $0[index] = FXPad(file: name, name: url.deletingPathExtension().lastPathComponent,
+                                    loops: $0[index].loops, volume: $0[index].volume) }
+        rig.setFxPad(index, url: target, volume: session.effectPads[index].volume)
+    }
+
+    func clearFx(_ index: Int) {
+        rig.stopFx(index, fade: 0.2)
+        setPads { $0[index] = FXPad() }
+        rig.setFxPad(index, url: nil, volume: 0.8)
+    }
+
+    func setFxLoops(_ index: Int, _ loops: Bool) {
+        if !loops { rig.stopFx(index, fade: 0.6) }
+        setPads { $0[index].loops = loops }
+    }
+
+    func setFxPadVolume(_ index: Int, _ volume: Double) {
+        setPads { $0[index].volume = volume }
+        rig.setFxPadVolume(index, volume)
+    }
+
+    func setFxLevel(_ level: Double) {
+        session.fxVolume = level
+        rig.setFxLevel(level)
+        scheduleSave()
+    }
+
+    /// One tap plays a one-shot from the start; a looping pad starts, or fades out if playing.
+    func triggerFx(_ index: Int) {
+        let pad = session.effectPads[index]
+        guard !pad.isEmpty else { return }
+        if pad.loops && fxPlaying.contains(index) { rig.stopFx(index, fade: 1.5) }
+        else { rig.playFx(index, loops: pad.loops) }
+    }
+
     func setPadVolume(_ level: Double) {
         session.padVolume = level
         rig.setPadLevel(level)
@@ -443,6 +518,7 @@ final class PerformanceModel: ObservableObject {
             switch action {
             case .master: setMaster(amount)
             case .padVolume: setPadVolume(amount * 0.6)
+            case .fxVolume: setFxLevel(amount)
             case .reverb: setReverb(amount)
             case .brightness: setCutoff(500 + amount * 17_500)
             default:
@@ -470,6 +546,7 @@ final class PerformanceModel: ObservableObject {
         case .transposeUp: shiftTranspose(1)
         case .panic: panic()
         default:
+            if let index = action.fxIndex { triggerFx(index); return }
             if let index = action.muteIndex, var song = current {
                 var layer = song.layers[index]
                 layer.muted = !layer.isMuted

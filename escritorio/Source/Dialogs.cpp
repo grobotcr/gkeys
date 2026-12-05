@@ -150,7 +150,7 @@ void SongEditor::resized()
 
 // MARK: - MidiLearnPanel
 
-static const char* const actionGroups[] = { "BOTONES", "VOLUMEN Y EFECTOS", "VOLUMEN DE CADA CANAL", "ACTIVAR / APAGAR CANAL" };
+static const char* const actionGroups[] = { "BOTONES", "PADS DE EFECTOS", "VOLUMEN Y EFECTOS", "VOLUMEN DE CADA CANAL", "ACTIVAR / APAGAR CANAL" };
 
 MidiLearnPanel::MidiLearnPanel (Host h) : host (std::move (h))
 {

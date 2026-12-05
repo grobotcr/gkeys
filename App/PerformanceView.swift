@@ -406,7 +406,7 @@ struct MIDISheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picker: SoundTarget? = nil
 
-    private var groups: [String] { ["Botones", "Volumen y efectos", "Volumen de cada canal", "Activar / apagar canal"] }
+    private var groups: [String] { ["Botones", "Pads de efectos", "Volumen y efectos", "Volumen de cada canal", "Activar / apagar canal"] }
 
     var body: some View {
         NavigationStack {

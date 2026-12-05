@@ -10,7 +10,16 @@ const char* const actionIds[actionCount] = { "master", "layerOne", "layerTwo", "
                                              "octaveDown", "octaveUp", "transposeDown", "transposeUp",
                                              "panic", "reverb", "brightness",
                                              "muteOne", "muteTwo", "muteThree", "muteFour",
-                                             "muteFive", "muteSix", "muteSeven", "muteEight", "ignore" };
+                                             "muteFive", "muteSix", "muteSeven", "muteEight",
+                                             "fxOne", "fxTwo", "fxThree", "fxFour", "fxFive", "fxSix",
+                                             "fxSeven", "fxEight", "fxNine", "fxTen", "fxEleven", "fxTwelve",
+                                             "fxVolume", "ignore" };
+
+int actionFx (const juce::String& id)
+{
+    for (int i = 0; i < 12; ++i) if (id == actionIds[i + 28]) return i;
+    return -1;
+}
 
 int actionLayer (const juce::String& id)
 {
@@ -26,13 +35,14 @@ int actionMute (const juce::String& id)
 
 bool actionIsContinuous (const juce::String& id)
 {
-    return actionLayer (id) >= 0 || id == "master" || id == "padVolume" || id == "reverb" || id == "brightness";
+    return actionLayer (id) >= 0 || id == "master" || id == "padVolume" || id == "reverb" || id == "brightness" || id == "fxVolume";
 }
 
 juce::String actionGroup (const juce::String& id)
 {
     if (actionLayer (id) >= 0) return "VOLUMEN DE CADA CANAL";
     if (actionMute (id) >= 0) return "ACTIVAR / APAGAR CANAL";
+    if (actionFx (id) >= 0 || id == "fxVolume") return "PADS DE EFECTOS";
     if (id == "master" || id == "padVolume" || id == "reverb" || id == "brightness") return "VOLUMEN Y EFECTOS";
     if (id == "ignore") return "IGNORADOS";
     return "BOTONES";
@@ -83,6 +93,8 @@ juce::String actionLabel (const juce::String& id)
 {
     if (actionLayer (id) >= 0) return "Volumen " + juce::String (stripNames[actionLayer (id)]);
     if (actionMute (id) >= 0) return "Activar / apagar " + juce::String (stripNames[actionMute (id)]);
+    if (actionFx (id) >= 0) return "Efecto " + juce::String (actionFx (id) + 1);
+    if (id == "fxVolume")     return "Volumen de los efectos";
     if (id == "panic")        return juce::String::fromUTF8 ("Pánico (cortar todo)");
     if (id == "reverb")       return "Reverb";
     if (id == "brightness")   return "Brillo";
@@ -120,6 +132,17 @@ Session starterSession()
     s.songs.push_back (makeSong (juce::String::fromUTF8 ("Cierre / ministración"), 2, layer (0.65), layer (0.64)));
     s.selected = s.songs.front().id;
     return s;
+}
+
+juce::File effectsFolder()
+{
+   #if JUCE_ANDROID
+    auto dir = juce::File ("/storage/emulated/0/G-KEYS/Efectos");
+   #else
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("G-KEYS").getChildFile ("Efectos");
+   #endif
+    dir.createDirectory();
+    return dir;
 }
 
 juce::File dataFolder()
@@ -431,6 +454,18 @@ Session loadSession()
     s.drumVolume = juce::jlimit (0.0, 1.0, (double) root.getProperty ("drumVolume", 0.8));
     if (auto* obj = root.getProperty ("soundOctaves", {}).getDynamicObject())
         for (auto& p : obj->getProperties()) s.soundOctaves[p.name.toString()] = (int) p.value;
+    if (auto* pads = root.getProperty ("fxPads", {}).getArray())
+        for (int i = 0; i < juce::jmin (12, pads->size()); ++i)
+        {
+            auto& p = pads->getReference (i);
+            auto& pad = s.fxPads[(size_t) i];
+            pad.path = p.getProperty ("path", "").toString();
+            pad.name = p.getProperty ("name", "").toString();
+            pad.loops = (bool) p.getProperty ("loops", false);
+            pad.volume = juce::jlimit (0.0, 1.0, (double) p.getProperty ("volume", 0.8));
+        }
+    s.fxVolume = juce::jlimit (0.0, 1.0, (double) root.getProperty ("fxVolume", 0.8));
+    s.padPanelMode = juce::jlimit (0, 1, (int) root.getProperty ("padPanelMode", 0));
     if (auto* categories = root.getProperty ("soundCategories", {}).getDynamicObject())
         for (auto& p : categories->getProperties()) s.soundCategories[p.name.toString()] = p.value.toString();
     if (auto* hidden = root.getProperty ("hiddenSounds", {}).getArray())
@@ -506,6 +541,19 @@ bool saveSession (const Session& s)
     auto* categories = new juce::DynamicObject();
     for (auto& [k, v] : s.soundCategories) categories->setProperty (k, v);
     root->setProperty ("soundCategories", juce::var (categories));
+    juce::Array<juce::var> pads;
+    for (auto& pad : s.fxPads)
+    {
+        auto* p = new juce::DynamicObject();
+        p->setProperty ("path", pad.path);
+        p->setProperty ("name", pad.name);
+        p->setProperty ("loops", pad.loops);
+        p->setProperty ("volume", pad.volume);
+        pads.add (juce::var (p));
+    }
+    root->setProperty ("fxPads", pads);
+    root->setProperty ("fxVolume", s.fxVolume);
+    root->setProperty ("padPanelMode", s.padPanelMode);
     root->setProperty ("master", s.master);
     root->setProperty ("padVolume", s.padVolume);
     root->setProperty ("reverb", s.reverb);

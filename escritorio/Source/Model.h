@@ -78,6 +78,17 @@ struct MidiEffectSlot
 };
 extern const char* const arpRateNames[4];
 
+/// A sound-effect pad (claps, cymbal swell, rain…): an audio file copied into the
+/// G-KEYS "Efectos" folder.
+struct FxPad
+{
+    juce::String path, name;
+    bool loops = false;   // keeps going until tapped again, else plays once
+    double volume = 0.8;
+    bool isEmpty() const { return path.isEmpty(); }
+};
+juce::File effectsFolder();
+
 struct Layer
 {
     SoundRef sound;
@@ -107,13 +118,14 @@ juce::String noteName (int pitchClass);
 juce::String midiName (int note);
 
 // MIDI actions, same set as the iPad app.
-constexpr int actionCount = 29;
+constexpr int actionCount = 42;
 extern const char* const actionIds[actionCount];
 juce::String actionLabel (const juce::String& id);
 juce::String actionGroup (const juce::String& id); // section shown in the MIDI panel
 bool actionIsContinuous (const juce::String& id);  // faders and knobs
 int actionLayer (const juce::String& id);          // 0-7 for layer volumes, else -1
 int actionMute (const juce::String& id);           // 0-7 for channel on/off, else -1
+int actionFx (const juce::String& id);             // 0-11 for the sound-effect pads, else -1
 
 /// One control of the keyboard tied to an action. channel -1 = any channel.
 struct MidiBinding
@@ -154,6 +166,9 @@ struct Session
     std::map<juce::String, int> soundOctaves;
     juce::StringArray hiddenSounds;    // sound keys removed from the library
     std::map<juce::String, juce::String> soundCategories; // categories chosen by hand
+    std::array<FxPad, 12> fxPads;      // the pad panel's second mode
+    double fxVolume = 0.8;
+    int padPanelMode = 0;              // 0 pads de tonalidad, 1 efectos
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);

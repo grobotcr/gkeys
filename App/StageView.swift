@@ -300,12 +300,37 @@ struct StageView: View {
 
     private var tonicPad: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                GK.label("PAD DE TONALIDAD")
+            HStack(spacing: 4) {
+                ForEach([(0, "PADS"), (1, "EFECTOS")], id: \.0) { mode, title in
+                    let selected = (model.session.padPanelMode ?? 0) == mode
+                    Button { model.setPadPanelMode(mode) } label: {
+                        Text(title).font(GK.font(11, .bold)).tracking(1)
+                            .foregroundStyle(selected ? GK.onAccent : GK.muted)
+                            .padding(.horizontal, 12).frame(height: 28)
+                            .background(selected ? GK.accent : GK.well, in: RoundedRectangle(cornerRadius: 5))
+                    }.buttonStyle(.plain)
+                }
                 Spacer()
-                Text(model.padKey.map { "SONANDO · \(NoteName.label($0))" } ?? "DETENIDO")
-                    .font(GK.mono(11)).foregroundStyle(model.padKey == nil ? Color(white: 0.54) : GK.accent)
+                if (model.session.padPanelMode ?? 0) == 0 {
+                    Text(model.padKey.map { "SONANDO · \(NoteName.label($0))" } ?? "DETENIDO")
+                        .font(GK.mono(11)).foregroundStyle(model.padKey == nil ? Color(white: 0.54) : GK.accent)
+                } else if !model.fxPlaying.isEmpty {
+                    Text("SONANDO · \(model.fxPlaying.count)").font(GK.mono(11)).foregroundStyle(GK.accent)
+                }
             }
+            if (model.session.padPanelMode ?? 0) == 1 {
+                EffectPadsGrid()
+            } else {
+                tonicKeys
+            }
+        }
+        .padding(12)
+        .background(GK.panel, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(GK.line))
+    }
+
+    private var tonicKeys: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Button { pickerTarget = SoundTarget(id: 8) } label: {
                 HStack {
                     Text(model.session.padSound?.name ?? "Sin sonido").font(GK.font(14, .bold)).lineLimit(1)
@@ -338,9 +363,6 @@ struct StageView: View {
                     .frame(width: 26, alignment: .trailing)
             }
         }
-        .padding(12)
-        .background(GK.panel, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(GK.line))
     }
 
     private func statusButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {

@@ -736,3 +736,75 @@ void ParamKnob::set (double v)
     repaint();
     if (onChange) onChange (v);
 }
+
+void FxPadButton::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const bool empty = name.isEmpty();
+    g.setColour (playing ? GK::accent : empty ? GK::well : juce::Colour (0xff333333));
+    g.fillRoundedRectangle (r, 6.0f);
+    if (down && ! playing)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.fillRoundedRectangle (r, 6.0f);
+    }
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.drawRoundedRectangle (r, 6.0f, 1.0f);
+    const auto ink = playing ? GK::onAccent : GK::text;
+    g.setColour (playing ? GK::onAccent : GK::muted);
+    g.setFont (GK::mono (9.0f));
+    g.drawText (juce::String (number), r.reduced (5.0f, 3.0f), juce::Justification::topLeft);
+    if (empty)
+    {
+        g.setColour (GK::muted);
+        g.setFont (GK::font (18.0f, true));
+        g.drawText ("+", r, juce::Justification::centred);
+        return;
+    }
+    auto text = r.reduced (6.0f, 10.0f);
+    if (loops) text.removeFromBottom (8.0f);
+    g.setColour (ink);
+    g.setFont (GK::font (12.0f, true));
+    g.drawFittedText (name, text.toNearestInt(), juce::Justification::centred, 2, 0.75f);
+    if (loops)
+    {
+        // A small loop arrow.
+        const auto c = juce::Point<float> (r.getCentreX(), r.getBottom() - 9.0f);
+        juce::Path arrow;
+        arrow.addCentredArc (c.x, c.y, 6.0f, 3.5f, 0.0f, 0.3f, juce::MathConstants<float>::twoPi - 0.3f, true);
+        g.setColour (playing ? GK::onAccent : GK::muted);
+        g.strokePath (arrow, juce::PathStrokeType (1.4f));
+    }
+}
+
+void FxPadButton::mouseDown (const juce::MouseEvent& e)
+{
+    down = true;
+    menuShown = false;
+    pressedAt = juce::Time::getMillisecondCounter();
+    repaint();
+    if (e.mods.isPopupMenu())
+    {
+        menuShown = true;
+        if (onMenu) onMenu();
+        return;
+    }
+    // A long press (touch screens) opens the menu.
+    juce::Component::SafePointer<FxPadButton> safe (this);
+    const auto pressed = pressedAt;
+    juce::Timer::callAfterDelay (600, [safe, pressed]
+    {
+        if (safe != nullptr && safe->down && ! safe->menuShown && safe->pressedAt == pressed)
+        {
+            safe->menuShown = true;
+            if (safe->onMenu) safe->onMenu();
+        }
+    });
+}
+
+void FxPadButton::mouseUp (const juce::MouseEvent& e)
+{
+    down = false;
+    repaint();
+    if (! menuShown && contains (e.getPosition()) && onTap) onTap();
+}

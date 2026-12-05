@@ -247,6 +247,8 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
     case octaveDown, octaveUp, transposeDown, transposeUp
     case panic, reverb, brightness
     case muteOne, muteTwo, muteThree, muteFour, muteFive, muteSix, muteSeven, muteEight
+    case fxOne, fxTwo, fxThree, fxFour, fxFive, fxSix, fxSeven, fxEight, fxNine, fxTen, fxEleven, fxTwelve
+    case fxVolume
     case ignore
     var id: String { rawValue }
     var layerIndex: Int? {
@@ -275,12 +277,20 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
         default: nil
         }
     }
+    /// Sound-effect pad 0-11.
+    var fxIndex: Int? {
+        let all: [MIDIAction] = [.fxOne, .fxTwo, .fxThree, .fxFour, .fxFive, .fxSix,
+                                 .fxSeven, .fxEight, .fxNine, .fxTen, .fxEleven, .fxTwelve]
+        return all.firstIndex(of: self)
+    }
     /// Faders and knobs use the value; everything else acts once per press.
-    var isContinuous: Bool { layerIndex != nil || [.master, .padVolume, .reverb, .brightness].contains(self) }
+    var isContinuous: Bool { layerIndex != nil || [.master, .padVolume, .reverb, .brightness, .fxVolume].contains(self) }
     var group: String {
         if layerIndex != nil { return "Volumen de cada canal" }
         if muteIndex != nil { return "Activar / apagar canal" }
+        if fxIndex != nil { return "Pads de efectos" }
         switch self {
+        case .fxVolume: return "Pads de efectos"
         case .master, .padVolume, .reverb, .brightness: return "Volumen y efectos"
         case .ignore: return "Ignorados"
         default: return "Botones"
@@ -289,7 +299,9 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
     var label: String {
         if let i = layerIndex { return "Volumen \(Song.stripNames[i])" }
         if let i = muteIndex { return "Activar / apagar \(Song.stripNames[i])" }
+        if let i = fxIndex { return "Efecto \(i + 1)" }
         switch self {
+        case .fxVolume: return "Volumen de los efectos"
         case .master: return "Volumen general"
         case .padVolume: return "Volumen del pad de tonalidad"
         case .reverb: return "Reverb"
@@ -356,6 +368,23 @@ struct Session: Codable {
     /// Categories chosen by hand in the library, by sound key.
     var soundCategories: [String: String]? = nil
     var percussionChannel: Int { drumChannel ?? 9 }
+    /// The pad panel's second mode: twelve sound-effect pads (claps, cymbal swells, rain…).
+    var fxPads: [FXPad]? = nil
+    var fxVolume: Double? = nil
+    var padPanelMode: Int? = nil         // 0 pads de tonalidad, 1 efectos
+    var effectPads: [FXPad] {
+        let saved = fxPads ?? []
+        return (0..<12).map { $0 < saved.count ? saved[$0] : FXPad() }
+    }
+}
+
+/// One sound-effect pad: an audio file copied into Documents/Efectos.
+struct FXPad: Codable, Equatable {
+    var file: String? = nil   // file name inside Documents/Efectos
+    var name: String = ""
+    var loops: Bool = false   // loops until tapped again (rain, swells), else plays once
+    var volume: Double = 0.8
+    var isEmpty: Bool { file == nil }
 }
 
 enum NoteName {

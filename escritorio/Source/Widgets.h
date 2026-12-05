@@ -179,3 +179,20 @@ private:
     double start = 0.0;
     bool turning = false;
 };
+
+/// One sound-effect pad. Tap plays it; right-click or a long press opens its menu.
+class FxPadButton : public juce::Component
+{
+public:
+    int number = 1;
+    juce::String name;      // empty: no sound yet
+    bool loops = false, playing = false;
+    std::function<void()> onTap, onMenu;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    bool menuShown = false, down = false;
+    juce::uint32 pressedAt = 0;
+};

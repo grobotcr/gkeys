@@ -258,6 +258,72 @@ void Engine::updateSong (const gk::Song& updated) { loadSong (updated); }
 
 void Engine::setMaster (double v) { master = (float) v; }
 void Engine::setPadLevel (double v) { padLevel = (float) v; }
+
+void Engine::loadFx (int pad, const juce::File& file)
+{
+    auto alive = this->alive;
+    loader.addJob ([this, pad, file, alive]
+    {
+        std::shared_ptr<juce::AudioBuffer<float>> sample;
+        double rate = 44100.0;
+        if (file.existsAsFile())
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (file) })
+            {
+                const int length = (int) juce::jmin<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 600));
+                sample = std::make_shared<juce::AudioBuffer<float>> (2, juce::jmax (1, length));
+                reader->read (sample.get(), 0, length, 0, true, true);
+                if (reader->numChannels == 1) sample->copyFrom (1, 0, *sample, 0, 0, length);
+                rate = reader->sampleRate;
+            }
+        }
+        juce::MessageManager::callAsync ([this, pad, sample, rate, alive]
+        {
+            if (! alive->load()) return;
+            std::shared_ptr<juce::AudioBuffer<float>> old;
+            {
+                const juce::SpinLock::ScopedLockType sl (lock);
+                auto& v = fx[(size_t) pad];
+                old = std::move (v.sample);
+                v.sample = sample;
+                v.sampleRate = rate;
+                v.position = -1.0;
+            }
+            fxPlayingFlags[(size_t) pad] = false;
+            if (onFxChanged) onFxChanged();
+        });
+    });
+}
+
+void Engine::playFx (int pad, bool loops)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        auto& v = fx[(size_t) pad];
+        if (v.sample == nullptr) return;
+        v.position = 0.0;
+        v.loops = loops;
+        v.fade = 1.0f;
+        v.fadeStep = 0.0f;
+    }
+    fxPlayingFlags[(size_t) pad] = true;
+    if (onFxChanged) onFxChanged();
+}
+
+void Engine::stopFx (int pad, double fadeSeconds)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    auto& v = fx[(size_t) pad];
+    if (v.position >= 0.0) v.fadeStep = (float) (1.0 / juce::jmax (1.0, fadeSeconds * sampleRate));
+}
+
+void Engine::setFxPadVolume (int pad, double value)
+{
+    const juce::SpinLock::ScopedLockType sl (lock);
+    fx[(size_t) pad].volume = (float) value;
+}
 void Engine::setReverb (double v) { reverbAmount = (float) juce::jlimit (0.0, 1.0, v); }
 void Engine::setCutoff (double v) { cutoff = (float) juce::jlimit (500.0, 18000.0, v); }
 
@@ -320,6 +386,11 @@ void Engine::fadePad (int v, float target, double seconds, bool stopAfter)
 
 void Engine::panic()
 {
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        for (auto& v : fx) v.position = -1.0;
+    }
+    for (auto& f : fxPlayingFlags) f = false;
     const juce::SpinLock::ScopedLockType sl (lock);
     for (auto& s : sources) if (s != nullptr) s->allNotesOff (true);
     for (auto& s : retired) s.source->allNotesOff (true);
@@ -561,6 +632,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     blockSize = juce::jmax (512, device->getCurrentBufferSizeSamples());
     work.setSize (2, blockSize);
     droneWork.setSize (2, blockSize);
+    fxWork.setSize (2, blockSize);
     padWork.setSize (2, blockSize);
     layerWork.setSize (2, blockSize);
     for (auto& e : effects) e.prepare (sampleRate, blockSize);
@@ -672,11 +744,50 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
         }
         reverb.processStereo (l, r, n);
 
-        const float pad = padLevel.load(), gain = master.load();
+        // Sound-effect pads, after the room reverb so they sound as recorded.
+        fxWork.clear (0, n);
+        auto* fl = fxWork.getWritePointer (0);
+        auto* fr = fxWork.getWritePointer (1);
+        {
+            const juce::SpinLock::ScopedLockType sl (lock);
+            for (size_t p = 0; p < fx.size(); ++p)
+            {
+                auto& v = fx[p];
+                if (v.position < 0.0 || v.sample == nullptr) continue;
+                const auto& buf = *v.sample;
+                const int length = buf.getNumSamples();
+                const float* sl0 = buf.getReadPointer (0);
+                const float* sr0 = buf.getReadPointer (1);
+                const double step = v.sampleRate / sampleRate;
+                for (int k = 0; k < n; ++k)
+                {
+                    int index = (int) v.position;
+                    if (index >= length - 1)
+                    {
+                        if (! v.loops) { v.position = -1.0; break; }
+                        v.position -= (double) (length - 1);
+                        index = (int) v.position;
+                    }
+                    const float t = (float) (v.position - index);
+                    const float g = v.volume * v.fade;
+                    fl[k] += (sl0[index] + (sl0[index + 1] - sl0[index]) * t) * g;
+                    fr[k] += (sr0[index] + (sr0[index + 1] - sr0[index]) * t) * g;
+                    v.position += step;
+                    if (v.fadeStep > 0.0f)
+                    {
+                        v.fade -= v.fadeStep;
+                        if (v.fade <= 0.0f) { v.position = -1.0; break; }
+                    }
+                }
+                if (v.position < 0.0) fxPlayingFlags[p] = false; // the window notices on its timer
+            }
+        }
+
+        const float pad = padLevel.load(), gain = master.load(), fxGain = fxLevel.load();
         for (int i = 0; i < n; ++i)
         {
-            const float outL = (l[i] + dl[i] * pad) * gain;
-            const float outR = (r[i] + dr[i] * pad) * gain;
+            const float outL = (l[i] + dl[i] * pad + fl[i] * fxGain) * gain;
+            const float outR = (r[i] + dr[i] * pad + fr[i] * fxGain) * gain;
             peak = juce::jmax (peak, std::abs (outL), std::abs (outR));
             if (numOutputs == 1)
             {

@@ -61,6 +61,16 @@ final class AudioRig {
     private var arpVelocity = [UInt8](repeating: 90, count: 8)
     private var arpTimer: DispatchSourceTimer?
     private var arpBPM = 0
+    // Sound-effect pads.
+    private lazy var fxPlayers = (0..<12).map { _ in AVAudioPlayerNode() }
+    private lazy var fxGains = (0..<12).map { _ in AVAudioMixerNode() }
+    private lazy var fxMix = AVAudioMixerNode()
+    private var fxBuffers = [AVAudioPCMBuffer?](repeating: nil, count: 12)
+    private var fxFades = [DispatchSourceTimer?](repeating: nil, count: 12)
+    private var fxVolumes = [Float](repeating: 0.8, count: 12)
+    private var fxPlaying: Set<Int> = []
+    private var fxTokens = [Int](repeating: 0, count: 12)
+    var onFxPlaying: ((Set<Int>) -> Void)?
     var onNotes: ((Int) -> Void)?
     var onError: ((String) -> Void)?
     var onRoute: ((AudioRouteInfo) -> Void)?
@@ -112,6 +122,14 @@ final class AudioRig {
                 gain.outputVolume = 0
             }
             engine.connect(droneMix, to: engine.mainMixerNode, format: nil)
+            engine.attach(fxMix)
+            for (player, gain) in zip(fxPlayers, fxGains) {
+                engine.attach(player)
+                engine.attach(gain)
+                engine.connect(player, to: gain, format: nil)
+                engine.connect(gain, to: fxMix, format: nil)
+            }
+            engine.connect(fxMix, to: engine.mainMixerNode, format: nil)
             droneMix.outputVolume = Float(padLevel)
             engine.mainMixerNode.outputVolume = Float(masterVolume)
             try engine.start()
@@ -279,6 +297,104 @@ final class AudioRig {
     }
 
     private func clampNote(_ value: Int) -> UInt8 { UInt8(min(127, max(0, value))) }
+
+    // MARK: - Sound-effect pads
+
+    /// Loads a pad's audio file (nil empties the pad). Reading happens on the audio queue.
+    func setFxPad(_ index: Int, url: URL?, volume: Double) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.fxVolumes[index] = Float(volume)
+            self.stopFxNow(index)
+            self.fxBuffers[index] = nil
+            guard let url else { return }
+            do {
+                let file = try AVAudioFile(forReading: url)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                                    frameCapacity: AVAudioFrameCount(file.length)) else { return }
+                try file.read(into: buffer)
+                // The player plays the file's own format; its mixer converts the rate.
+                self.engine.disconnectNodeOutput(self.fxPlayers[index])
+                self.engine.connect(self.fxPlayers[index], to: self.fxGains[index], format: buffer.format)
+                self.fxBuffers[index] = buffer
+            } catch {
+                DispatchQueue.main.async { self.onError?("No se pudo abrir \(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    func setFxPadVolume(_ index: Int, _ volume: Double) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.fxVolumes[index] = Float(volume)
+            if self.fxFades[index] == nil { self.fxGains[index].outputVolume = Float(volume) }
+        }
+    }
+
+    func setFxLevel(_ value: Double) {
+        queue.async { [weak self] in self?.fxMix.outputVolume = Float(value) }
+    }
+
+    func playFx(_ index: Int, loops: Bool) {
+        queue.async { [weak self] in
+            guard let self, let buffer = self.fxBuffers[index] else { return }
+            if !self.engine.isRunning { try? self.engine.start() }
+            self.fxFades[index]?.cancel()
+            self.fxFades[index] = nil
+            let player = self.fxPlayers[index]
+            player.stop()
+            self.fxGains[index].outputVolume = self.fxVolumes[index]
+            self.fxTokens[index] += 1
+            let token = self.fxTokens[index]
+            let options: AVAudioPlayerNodeBufferOptions = loops ? [.loops, .interrupts] : [.interrupts]
+            player.scheduleBuffer(buffer, at: nil, options: options, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                self?.queue.async {
+                    guard let self, self.fxTokens[index] == token else { return }
+                    self.setFxPlaying(index, false)
+                }
+            }
+            player.play()
+            self.setFxPlaying(index, true)
+        }
+    }
+
+    /// Fades a pad out over `fade` seconds, then stops it.
+    func stopFx(_ index: Int, fade: Double) {
+        queue.async { [weak self] in
+            guard let self, self.fxPlaying.contains(index) else { return }
+            self.fxFades[index]?.cancel()
+            let gain = self.fxGains[index]
+            let start = gain.outputVolume
+            let began = DispatchTime.now().uptimeNanoseconds
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(15), leeway: .milliseconds(2))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                let t = Float(min(1, Double(DispatchTime.now().uptimeNanoseconds - began) / 1e9 / max(0.01, fade)))
+                gain.outputVolume = start * (1 - t)
+                if t >= 1 { self.stopFxNow(index) }
+            }
+            self.fxFades[index] = timer
+            timer.resume()
+        }
+    }
+
+    private func stopFxNow(_ index: Int) {
+        fxFades[index]?.cancel()
+        fxFades[index] = nil
+        fxTokens[index] += 1
+        fxPlayers[index].stop()
+        fxGains[index].outputVolume = fxVolumes[index]
+        setFxPlaying(index, false)
+    }
+
+    private func setFxPlaying(_ index: Int, _ on: Bool) {
+        let before = fxPlaying
+        if on { fxPlaying.insert(index) } else { fxPlaying.remove(index) }
+        guard fxPlaying != before else { return }
+        let now = fxPlaying
+        DispatchQueue.main.async { [weak self] in self?.onFxPlaying?(now) }
+    }
 
     // MARK: - Pad voices
 
@@ -514,6 +630,7 @@ final class AudioRig {
             for channel in UInt8(0)...UInt8(15) { drums.sendController(120, withValue: 0, onChannel: channel) }
             stopVoice(0)
             stopVoice(1)
+            for index in 0..<12 where fxPlaying.contains(index) { stopFxNow(index) }
             droneKey = nil
             stopMidiEffects()
             for layer in 0..<8 { sounding[layer] = [:] }

@@ -27,6 +27,15 @@ public:
     void updateSong (const gk::Song&);
     void setMaster (double);
     void setPadLevel (double);
+
+    // Sound-effect pads (claps, cymbal swells, rain…).
+    void loadFx (int pad, const juce::File& file);   // empty file clears the pad
+    void playFx (int pad, bool loops);
+    void stopFx (int pad, double fadeSeconds);
+    void setFxPadVolume (int pad, double);
+    void setFxLevel (double v) { fxLevel = (float) v; }
+    bool fxIsPlaying (int pad) const { return fxPlayingFlags[(size_t) pad].load(); }
+    std::function<void()> onFxChanged; // called on the message thread when a pad loads or starts
     void setReverb (double);
     void setCutoff (double);
     void setDrone (int midiNote); // -1 stops it
@@ -88,6 +97,19 @@ private:
         float gain = 1.0f;
     };
     std::array<float, 8> renderedGain {};
+
+    struct FxVoice
+    {
+        std::shared_ptr<juce::AudioBuffer<float>> sample;  // stereo
+        double sampleRate = 44100.0, position = -1.0;        // -1: silent
+        bool loops = false;
+        float volume = 0.8f, fade = 1.0f, fadeStep = 0.0f;  // fadeStep > 0 while stopping
+    };
+    std::array<FxVoice, 12> fx;
+    std::array<std::atomic<bool>, 12> fxPlayingFlags {};
+    std::atomic<float> fxLevel { 0.8f };
+    juce::AudioBuffer<float> fxWork;
+    std::vector<std::shared_ptr<juce::AudioBuffer<float>>> fxGarbage;
     std::vector<Retired> retired;
     void retire (std::unique_ptr<LayerSource> source, int layer, bool release);
     std::unique_ptr<LayerSource> drums;
