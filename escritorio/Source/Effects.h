@@ -44,10 +44,15 @@ private:
         float pitchPhase = 0.0f;
         float holdL = 0.0f, holdR = 0.0f;
         int holdCount = 0;
+        // Series effects.
+        std::array<juce::IIRFilter, 6> filters;   // tone: 0-1, EQ: 0-5 (pairs L/R)
+        std::array<juce::IIRFilter, 2> shelves;   // tone: brighter
+        double lastA = -1.0, lastB = -1.0, lastC = -1.0;
+        float envelope = 0.0f;
     };
     void reset (Slot&, int type);
     void chorus (Slot&, float* l, float* r, int n, float mix);
-    void delay (Slot&, float* l, float* r, int n, float mix, int bpm);
+    void delay (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix, int bpm);
     void reverb (Slot&, float* l, float* r, int n, float mix);
     void shimmer (Slot&, float* l, float* r, int n, float mix);
     void crush (Slot&, float* l, float* r, int n, float mix);
@@ -61,7 +66,12 @@ private:
         int tailLeft = 0, tailLength = 1;
         float tailMix = 0.0f;
     };
-    void run (Slot&, int type, float* l, float* r, int n, float mix, int bpm);
+    void run (Slot&, const gk::EffectSlot& params, int type, float* l, float* r, int n, float mix, int bpm);
+    void tone (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void equalize (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void compress (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void blend (const float* wl, const float* wr, float* l, float* r, int n, float mix);
+    std::array<gk::EffectSlot, 3> tailParams;
     std::array<SlotPair, 3> slots;
     std::vector<float> tailL, tailR;
     std::vector<float> wetL, wetR;

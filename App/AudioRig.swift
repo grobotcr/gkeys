@@ -367,9 +367,11 @@ final class AudioRig {
         arpVelocity[layer] = velocity
         if arpTimer == nil {
             arpStep[layer] = 0
+            arpTicks[layer] = 0
             startArpTimer()
-            arpTick()
+            arpTick(only: layer)
         } else if arpHeld[layer].count == 1 {
+            arpTicks[layer] = 0
             arpStep[layer] = 0
             arpTick(only: layer)
         }
@@ -389,7 +391,8 @@ final class AudioRig {
         arpTimer?.cancel()
         let bpm = song?.bpm ?? 72
         arpBPM = bpm
-        let step = 60.0 / Double(max(40, min(220, bpm))) / 4   // sixteenth notes
+        // Ticks of a twelfth of a beat: every speed (1/4, 1/8, 1/8 T, 1/16) is a whole number of them.
+        let step = 60.0 / Double(max(40, min(220, bpm))) / 12
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         timer.schedule(deadline: .now() + step, repeating: step, leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in self?.arpTick() }
@@ -397,10 +400,19 @@ final class AudioRig {
         arpTimer = timer
     }
 
+    private var arpTicks = [Int](repeating: 0, count: 8)
+
     private func arpTick(only: Int? = nil) {
         for layer in 0..<8 where only == nil || only == layer {
             let held = arpHeld[layer].sorted()
             guard !held.isEmpty else { continue }
+            if only == nil {
+                let rate = song?.layers[layer].midiFx.rateIndex ?? 3
+                let every = [12, 6, 4, 3][rate]
+                arpTicks[layer] += 1
+                guard arpTicks[layer] >= every else { continue }
+                arpTicks[layer] = 0
+            }
             // Up through the held notes, then the same an octave higher.
             let pattern = held + held.map { $0 + 12 }.filter { $0 <= 127 }
             let next = pattern[arpStep[layer] % pattern.count]

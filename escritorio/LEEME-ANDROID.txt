@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.17
+G-KEYS PARA TABLET ANDROID · prueba 0.18
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -91,3 +91,13 @@ NOVEDADES 0.17
   se apaga sola. Las notas nuevas ya suenan con la canción nueva.
 - Cambiar o apagar un efecto mientras suena tampoco corta: el efecto anterior se
   desvanece (la reverb y el delay terminan su cola) y el nuevo entra suave.
+
+NOVEDADES 0.18
+- Efectos nuevos: Tono (oscuro / brillante), Ecualizador (graves, medios,
+  agudos, de -12 a +12 dB) y Compresor (intensidad y cantidad).
+- Delay con perillas de volumen, tiempo (1/16, 1/8 tresillo, 1/8, 1/8 con
+  puntillo, 1/4, 1/4 con puntillo, 1/2, al tempo de la canción) y repeticiones.
+- Panel de cada efecto: toca el nombre de la casilla y verás todas sus perillas
+  arriba y la lista de efectos abajo. La perilla de la tira es la primera del
+  panel. doble toque en una perilla la devuelve a su valor normal.
+- Arpegiador: elige la velocidad (1/4, 1/8, 1/8 tresillo o 1/16) en su panel.

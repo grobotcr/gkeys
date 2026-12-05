@@ -26,6 +26,7 @@ private struct SlotFace: View {
     let color: Color
     var amount: Binding<Double>? = nil
     var defaultAmount: Double = 0.35
+    var valueText: (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }
     let toggle: () -> Void
     let open: () -> Void
     @State private var turning = false
@@ -43,7 +44,7 @@ private struct SlotFace: View {
             .accessibilityLabel(on ? "Apagar \(name)" : "Encender \(name)")
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(turning ? "\(Int((amount?.wrappedValue ?? 0) * 100))%" : caption)
+                    Text(turning ? valueText(amount?.wrappedValue ?? 0) : caption)
                         .font(GK.font(9, .medium)).foregroundStyle(turning ? color : GK.muted)
                     Text(name).font(GK.font(12, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         .foregroundStyle(empty ? GK.muted : GK.text)
@@ -82,19 +83,35 @@ struct MIDIEffectButton: View {
     @State private var open = false
 
     var body: some View {
-        SlotFace(caption: "MIDI", name: slot.type.label, empty: slot.type == .none, on: slot.isOn, color: color,
-                 toggle: { model.editLayer(index) { $0.midiEffect = MIDIEffectSlot(type: slot.type, isOn: !slot.isOn) } },
+        SlotFace(caption: slot.type == .arpeggiator ? "MIDI · \(MIDIEffectSlot.rateNames[slot.rateIndex])" : "MIDI",
+                 name: slot.type.label, empty: slot.type == .none, on: slot.isOn, color: color,
+                 toggle: { model.editLayer(index) { $0.midiEffect?.isOn = !slot.isOn; if $0.midiEffect == nil { $0.midiEffect = MIDIEffectSlot(type: slot.type, isOn: !slot.isOn) } } },
                  open: { open = true })
         .popover(isPresented: $open) {
             VStack(alignment: .leading, spacing: 6) {
                 GK.label("EFECTO MIDI · \(Song.stripNames[index])")
                 ForEach(MIDIEffectType.allCases) { type in
                     Button {
-                        model.editLayer(index) { $0.midiEffect = MIDIEffectSlot(type: type, isOn: true) }
-                        open = false
+                        model.editLayer(index) { $0.midiEffect = MIDIEffectSlot(type: type, isOn: true, rate: slot.rate) }
+                        if type != .arpeggiator { open = false }
                     } label: {
                         EffectChoice(title: type.label, detail: detail(type), selected: type == slot.type)
                     }.buttonStyle(.plain)
+                }
+                if slot.type == .arpeggiator {
+                    GK.label("VELOCIDAD").padding(.top, 8)
+                    HStack(spacing: 6) {
+                        ForEach(0..<4, id: \.self) { rate in
+                            Button {
+                                model.editLayer(index) { $0.midiEffect = MIDIEffectSlot(type: .arpeggiator, isOn: true, rate: rate) }
+                            } label: {
+                                Text(MIDIEffectSlot.rateNames[rate]).font(GK.font(14, .bold))
+                                    .foregroundStyle(rate == slot.rateIndex ? GK.onAccent : GK.text)
+                                    .frame(maxWidth: .infinity).frame(height: 40)
+                                    .background(rate == slot.rateIndex ? GK.accent : GK.raised, in: RoundedRectangle(cornerRadius: 6))
+                            }.buttonStyle(.plain)
+                        }
+                    }
                 }
             }
             .padding(16).frame(width: 300).background(GK.panel)
@@ -125,38 +142,47 @@ struct AudioEffectButton: View {
         SlotFace(caption: slot.type == .hall || slot.type == .space ? "Reverb" : "FX \(number + 1)",
                  name: slot.type.shortLabel, empty: slot.type == .none,
                  on: slot.isOn, color: color,
-                 amount: Binding(get: { slot.mix }, set: { value in change { $0.mix = value } }),
-                 defaultAmount: slot.type.defaultMix,
+                 amount: main.map { p in Binding(get: { slot.value(p.field) }, set: { value in change { $0.set(p.field, value) } }) },
+                 defaultAmount: main.map { EffectSlot.defaults(slot.type).value($0.field) } ?? 0.35,
+                 valueText: { value in main?.text(value) ?? "" },
                  toggle: { change { $0.isOn.toggle() } },
                  open: { open = true })
         .popover(isPresented: $open) {
             VStack(alignment: .leading, spacing: 6) {
                 GK.label("AUDIO 0\(number + 1) · \(Song.stripNames[index])")
-                ForEach(EffectType.allCases) { type in
-                    Button {
-                        change { if $0.type != type { $0 = EffectSlot(type: type, isOn: true, mix: type.defaultMix) } }
-                    } label: {
-                        EffectChoice(title: type.label, detail: nil, selected: type == slot.type)
-                    }.buttonStyle(.plain)
-                }
-                if slot.type != .none {
-                    HStack(spacing: 10) {
-                        GK.label("MEZCLA")
-                        HFader(value: Binding(get: { slot.mix }, set: { value in change { $0.mix = value } }),
-                               range: 0...1, fill: color)
-                        Text("\(Int(slot.mix * 100))%").font(GK.mono(13)).frame(width: 40, alignment: .trailing)
+                if !slot.type.parameters.isEmpty {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(slot.type.parameters) { p in
+                            ParameterKnob(name: p.name, text: p.text(slot.value(p.field)),
+                                          value: Binding(get: { slot.value(p.field) }, set: { value in change { $0.set(p.field, value) } }),
+                                          defaultValue: EffectSlot.defaults(slot.type).value(p.field),
+                                          color: color)
+                        }
                     }
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(GK.ground, in: RoundedRectangle(cornerRadius: 8))
                     if slot.type == .delay {
-                        Text("Corchea con puntillo al tempo de la canción (\(model.current?.bpm ?? 72) BPM).")
+                        Text("El tiempo sigue el tempo de la canción (\(model.current?.bpm ?? 72) BPM).")
                             .font(GK.font(12)).foregroundStyle(GK.muted)
                     }
                 }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
+                    ForEach(EffectType.allCases) { type in
+                        Button {
+                            change { if $0.type != type { $0 = EffectSlot.defaults(type) } }
+                        } label: {
+                            EffectChoice(title: type.label, detail: nil, selected: type == slot.type)
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
-            .padding(16).frame(width: 300).background(GK.panel)
+            .padding(16).frame(width: 360).background(GK.panel)
             .presentationCompactAdaptation(.popover)
         }
     }
+
+    private var main: EffectParameter? { slot.type.parameters.first }
 
     private func change(_ edit: (inout EffectSlot) -> Void) {
         model.editLayer(index) { layer in
@@ -252,25 +278,27 @@ struct Knob: View {
     let defaultValue: Double
     let color: Color
     @Binding var turning: Bool
+    var size: CGFloat = 24
     @State private var start: Double?
 
     private let sweep = 0.75 // three quarters of a turn
 
     var body: some View {
         ZStack {
+            let line = size * 0.15
             Circle().trim(from: 0, to: sweep)
-                .stroke(Color(white: 0.2), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .stroke(Color(white: 0.2), style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(135))
             Circle().trim(from: 0, to: sweep * max(0, min(1, value)))
-                .stroke(color, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(135))
-            Circle().fill(Color(white: 0.13)).padding(6)
+            Circle().fill(Color(white: 0.13)).padding(size * 0.25)
             Capsule().fill(Color.white.opacity(0.9))
-                .frame(width: 2, height: 7)
-                .offset(y: -6)
+                .frame(width: max(2, size * 0.08), height: size * 0.3)
+                .offset(y: -size * 0.25)
                 .rotationEffect(.degrees(-135 + 270 * max(0, min(1, value))))
         }
-        .frame(width: 24, height: 24)
+        .frame(width: size, height: size)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
@@ -290,5 +318,25 @@ struct Knob: View {
         .accessibilityAdjustableAction { direction in
             value = max(0, min(1, value + (direction == .increment ? 0.05 : -0.05)))
         }
+    }
+}
+
+/// A larger knob with its name and value, for the effect panel.
+struct ParameterKnob: View {
+    let name: String
+    let text: String
+    @Binding var value: Double
+    let defaultValue: Double
+    let color: Color
+    @State private var turning = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Knob(value: $value, defaultValue: defaultValue, color: color, turning: $turning, size: 50)
+                .frame(width: 64, height: 60)
+            Text(name.uppercased()).font(GK.font(10, .bold)).foregroundStyle(GK.muted)
+            Text(text).font(GK.mono(12, .bold)).foregroundStyle(turning ? color : GK.text)
+        }
+        .frame(width: 92)
     }
 }

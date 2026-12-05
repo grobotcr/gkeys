@@ -81,6 +81,7 @@ public:
     std::function<void (int slot)> onToggleEffect;
     std::function<void (int slot, juce::Rectangle<int> screenArea)> onOpenEffect;
     std::function<void (int slot, double amount)> onEffectAmount;   // slots 1-3
+    juce::Rectangle<int> effectScreenArea (int slot) const { return localAreaToGlobal (effectAreas[(size_t) slot]); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -155,4 +156,26 @@ private:
     int zoneAt (juce::Point<float>, int& part) const; // part: 0 low end, 1 middle, 2 high end
     std::vector<Zone> zones;
     int dragZone = -1, dragPart = 1, dragStartNote = 0, startLow = 0, startHigh = 0;
+};
+
+/// A rotary knob with its name and value, for the effect panel. Drag up or down;
+/// double-click goes back to the default.
+class ParamKnob : public juce::Component
+{
+public:
+    juce::String name;
+    juce::Colour colour = GK::accent;
+    double value = 0.5, defaultValue = 0.5;
+    std::function<juce::String (double)> text;
+    std::function<void (double)> onChange;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { start = value; turning = true; repaint(); }
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent&) override { turning = false; repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { set (defaultValue); }
+
+private:
+    void set (double v);
+    double start = 0.0;
+    bool turning = false;
 };

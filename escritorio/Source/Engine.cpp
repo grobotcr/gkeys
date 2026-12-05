@@ -396,11 +396,13 @@ void Engine::arpRelease (int layer, int note)
 
 void Engine::arpAdvance (int samples)
 {
-    const double stepSamples = sampleRate * 60.0 / juce::jlimit (40, 220, song.tempo) / 4.0; // sixteenths
+    static const double beats[4] = { 1.0, 0.5, 1.0 / 3.0, 0.25 }; // 1/4, 1/8, 1/8 T, 1/16
     for (int layer = 0; layer < 8; ++layer)
     {
         auto& a = arps[(size_t) layer];
         if (a.count == 0) continue;
+        const double stepSamples = sampleRate * 60.0 / juce::jlimit (40, 220, song.tempo)
+                                   * beats[juce::jlimit (0, 3, song.layers[(size_t) layer].midiEffect.rate)];
         a.untilNext -= samples;
         if (a.untilNext > 0.0) continue;
         a.untilNext += stepSamples;

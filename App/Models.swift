@@ -47,11 +47,14 @@ struct Layer: Codable, Equatable {
 }
 
 enum EffectType: String, Codable, CaseIterable, Identifiable {
-    case none, chorus, delay, hall, space, shimmer, bitcrusher
+    case none, tone, eq, compressor, chorus, delay, hall, space, shimmer, bitcrusher
     var id: String { rawValue }
     var label: String {
         switch self {
         case .none: "Vacío"
+        case .tone: "Tono"
+        case .eq: "Ecualizador"
+        case .compressor: "Compresor"
         case .chorus: "Chorus"
         case .delay: "Delay"
         case .hall: "Reverb Sala"
@@ -66,18 +69,46 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
         case .hall: "Sala"
         case .space: "Espacio"
         case .bitcrusher: "Crusher"
+        case .eq: "EQ"
+        case .compressor: "Comp."
         default: label
         }
     }
-    var defaultMix: Double {
+    var defaultMix: Double { EffectSlot.defaults(self).mix }
+    /// Effects that change the sound itself (in series) rather than adding to it.
+    var isSerial: Bool { self == .tone || self == .eq || self == .compressor }
+    /// The knobs this effect has; the first one is the knob on the channel strip.
+    var parameters: [EffectParameter] {
         switch self {
-        case .chorus: 0.5
-        case .delay: 0.3
-        case .hall: 0.35
-        case .space: 0.45
-        case .shimmer: 0.4
-        case .bitcrusher: 0.5
-        case .none: 0
+        case .none: []
+        case .tone: [.init(.a, "Tono", .tone)]
+        case .eq: [.init(.a, "Graves", .decibels), .init(.b, "Medios", .decibels), .init(.c, "Agudos", .decibels)]
+        case .compressor: [.init(.a, "Intensidad", .percent), .init(.mix, "Cantidad", .percent)]
+        case .delay: [.init(.mix, "Volumen", .percent), .init(.a, "Tiempo", .division), .init(.b, "Repeticiones", .percent)]
+        default: [.init(.mix, "Mezcla", .percent)]
+        }
+    }
+}
+
+struct EffectParameter: Identifiable {
+    enum Field { case mix, a, b, c }
+    enum Format { case percent, decibels, tone, division }
+    let field: Field
+    let name: String
+    let format: Format
+    var id: String { name }
+    init(_ field: Field, _ name: String, _ format: Format) { self.field = field; self.name = name; self.format = format }
+
+    func text(_ value: Double) -> String {
+        switch format {
+        case .percent: return "\(Int((value * 100).rounded()))%"
+        case .decibels:
+            let db = (value - 0.5) * 24
+            return abs(db) < 0.25 ? "0 dB" : String(format: "%+.1f dB", db)
+        case .tone:
+            let amount = Int((abs(value - 0.5) * 200).rounded())
+            return amount == 0 ? "Neutro" : value < 0.5 ? "Oscuro \(amount)" : "Brillante \(amount)"
+        case .division: return EffectSlot.divisionNames[EffectSlot.divisionIndex(value)]
         }
     }
 }
@@ -86,6 +117,51 @@ struct EffectSlot: Codable, Equatable {
     var type: EffectType = .none
     var isOn: Bool = true
     var mix: Double = 0.35
+    var a: Double? = nil
+    var b: Double? = nil
+    var c: Double? = nil
+
+    /// Delay times, in beats of the song's tempo.
+    static let divisions: [Double] = [0.25, 1.0 / 3.0, 0.5, 0.75, 1, 1.5, 2]
+    static let divisionNames = ["1/16", "1/8 T", "1/8", "1/8 ·", "1/4", "1/4 ·", "1/2"]
+    static func divisionIndex(_ value: Double) -> Int {
+        max(0, min(divisions.count - 1, Int((value * Double(divisions.count - 1)).rounded())))
+    }
+
+    static func defaults(_ type: EffectType) -> EffectSlot {
+        switch type {
+        case .none: EffectSlot()
+        case .tone: EffectSlot(type: type, mix: 1, a: 0.5)
+        case .eq: EffectSlot(type: type, mix: 1, a: 0.5, b: 0.5, c: 0.5)
+        case .compressor: EffectSlot(type: type, mix: 1, a: 0.4)
+        case .chorus: EffectSlot(type: type, mix: 0.5)
+        case .delay: EffectSlot(type: type, mix: 0.3, a: 0.5, b: 0.42)
+        case .hall: EffectSlot(type: type, mix: 0.35)
+        case .space: EffectSlot(type: type, mix: 0.45)
+        case .shimmer: EffectSlot(type: type, mix: 0.4)
+        case .bitcrusher: EffectSlot(type: type, mix: 0.5)
+        }
+    }
+
+    func value(_ field: EffectParameter.Field) -> Double {
+        let d = EffectSlot.defaults(type)
+        switch field {
+        case .mix: return mix
+        case .a: return a ?? d.a ?? 0.5
+        case .b: return b ?? d.b ?? 0.5
+        case .c: return c ?? d.c ?? 0.5
+        }
+    }
+
+    mutating func set(_ field: EffectParameter.Field, _ value: Double) {
+        let v = max(0, min(1, value))
+        switch field {
+        case .mix: mix = v
+        case .a: a = v
+        case .b: b = v
+        case .c: c = v
+        }
+    }
 }
 
 enum MIDIEffectType: String, Codable, CaseIterable, Identifiable {
@@ -105,6 +181,11 @@ enum MIDIEffectType: String, Codable, CaseIterable, Identifiable {
 struct MIDIEffectSlot: Codable, Equatable {
     var type: MIDIEffectType = .none
     var isOn: Bool = true
+    /// Arpeggiator speed: index into `rates`.
+    var rate: Int? = nil
+    static let rates: [Double] = [1, 0.5, 1.0 / 3.0, 0.25]     // in beats
+    static let rateNames = ["1/4", "1/8", "1/8 T", "1/16"]
+    var rateIndex: Int { max(0, min(3, rate ?? 3)) }
 }
 
 struct Song: Identifiable, Codable, Equatable {

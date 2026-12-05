@@ -26,7 +26,7 @@ juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
 /// Audio effects, in the same order and with the same ids as the iPad app.
-enum EffectType { fxNone = 0, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
+enum EffectType { fxNone = 0, fxTone, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
 extern const char* const effectIds[effectTypeCount];
 juce::String effectLabel (int type);
 juce::String effectShortLabel (int type); // fits a channel strip
@@ -44,13 +44,39 @@ struct EffectSlot
     int type = fxNone;
     bool on = true;
     double mix = 0.35;
+    double a = 0.5, b = 0.5, c = 0.5; // meaning depends on the effect (see effectParams)
 };
+
+/// A starting point for each effect.
+EffectSlot effectDefaults (int type);
+/// Effects that change the sound itself (in series) rather than adding to it.
+inline bool effectIsSerial (int type) { return type == fxTone || type == fxEq || type == fxCompressor; }
+
+/// The knobs of an effect; the first one is the knob on the channel strip.
+struct EffectParam
+{
+    enum Field { mix, a, b, c };
+    enum Format { percent, decibels, tone, division };
+    Field field;
+    juce::String name;
+    Format format;
+};
+std::vector<EffectParam> effectParams (int type);
+double effectValue (const EffectSlot&, EffectParam::Field);
+void setEffectValue (EffectSlot&, EffectParam::Field, double);
+juce::String effectValueText (const EffectParam&, double value);
+/// Delay times in beats of the song's tempo.
+constexpr int delayDivisionCount = 7;
+double delayDivisionBeats (double value);
+int delayDivisionIndex (double value);
 
 struct MidiEffectSlot
 {
     int type = midiNone;
     bool on = true;
+    int rate = 3; // arpeggiator: 0 = 1/4, 1 = 1/8, 2 = 1/8 tresillo, 3 = 1/16
 };
+extern const char* const arpRateNames[4];
 
 struct Layer
 {

@@ -51,8 +51,8 @@ final class EffectUnit {
             distortion.loadFactoryPreset(.multiDecimated2)
             distortion.wetDryMix = 100
             chains.append([distortion])
-        case .none:
-            break
+        case .none, .tone, .eq, .compressor:
+            break // the series effects live in the channel's fixed stage
         }
         nodes = chains.flatMap { $0 }
         for node in nodes { engine.attach(node) }
@@ -61,10 +61,14 @@ final class EffectUnit {
         }
     }
 
-    func setTempo(_ bpm: Int) {
-        // A dotted eighth, the usual worship delay, at the song's tempo.
-        let dotted = 60.0 / Double(max(40, min(220, bpm))) * 0.75
-        for delay in delays { delay.delayTime = min(2, dotted) }
+    func set(_ slot: EffectSlot, bpm: Int) {
+        // Delay time in beats of the song's tempo (a dotted eighth by default).
+        let beats = EffectSlot.divisions[EffectSlot.divisionIndex(slot.value(.a))]
+        let seconds = 60.0 / Double(max(40, min(220, bpm))) * beats
+        for delay in delays {
+            delay.delayTime = min(2, seconds)
+            delay.feedback = Float(slot.value(.b) * 90)
+        }
     }
 
     func remove(from engine: AVAudioEngine) {
@@ -83,7 +87,7 @@ final class EffectSlotNodes {
     private var target: Float = 0
     private var fade: DispatchSourceTimer?
     private var swapping = false
-    private var pending: (EffectType, Float, Int)?
+    private var pending: (EffectSlot, Int)?
 
     func attach(to engine: AVAudioEngine) {
         engine.attach(input)
@@ -92,11 +96,11 @@ final class EffectSlotNodes {
     }
 
     func apply(_ slot: EffectSlot, bpm: Int, engine: AVAudioEngine, format: AVAudioFormat, queue: DispatchQueue) {
-        let wanted = slot.isOn ? slot.type : .none
+        let wanted = slot.isOn && !slot.type.isSerial ? slot.type : .none
         let level = wanted == .none ? 0 : Float(max(0, min(1, slot.mix)))
-        if swapping { pending = (wanted, level, bpm); return }
+        if swapping { pending = (slot, bpm); return }
         if wanted == type {
-            unit?.setTempo(bpm)
+            unit?.set(slot, bpm: bpm)
             if level != target { target = level; ramp(to: level, seconds: 0.08, queue: queue, then: nil) }
             return
         }
@@ -105,14 +109,13 @@ final class EffectSlotNodes {
         ramp(to: 0, seconds: type == .none ? 0 : 0.35, queue: queue) { [weak self] in
             guard let self else { return }
             self.rebuild(wanted, engine: engine, format: format)
-            self.unit?.setTempo(bpm)
+            self.unit?.set(slot, bpm: bpm)
             self.target = level
             self.swapping = false
             self.ramp(to: level, seconds: 0.25, queue: queue, then: nil)
             if let next = self.pending {
                 self.pending = nil
-                let slot = EffectSlot(type: next.0, isOn: next.0 != .none, mix: Double(next.1))
-                self.apply(slot, bpm: next.2, engine: engine, format: format, queue: queue)
+                self.apply(next.0, bpm: next.1, engine: engine, format: format, queue: queue)
             }
         }
     }
@@ -166,6 +169,17 @@ final class EffectChain {
     let sampler: AVAudioUnitSampler
     private let slots = [EffectSlotNodes(), EffectSlotNodes(), EffectSlotNodes()]
     private let format: AVAudioFormat
+    // The series stage, always in place and neutral when unused, so turning these
+    // effects on, off or changing them never rewires anything:
+    // sampler → EQ (tone + 3 bands) → [compressor | dry] → splitter.
+    private let eq = AVAudioUnitEQ(numberOfBands: 5)
+    private let compSplit = AVAudioMixerNode()
+    private let compressor = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+    private let compWet = AVAudioMixerNode()
+    private let compDry = AVAudioMixerNode()
+    private let compSum = AVAudioMixerNode()
 
     init(sampler: AVAudioUnitSampler, destination: AVAudioMixerNode, engine: AVAudioEngine) {
         self.sampler = sampler
@@ -173,8 +187,19 @@ final class EffectChain {
         let split = AVAudioMixerNode()
         engine.attach(split)
         for slot in slots { slot.attach(to: engine) }
+        for node in [eq, compSplit, compressor, compWet, compDry, compSum] as [AVAudioNode] { engine.attach(node) }
+        configureEQ()
+        compWet.outputVolume = 0
+        compDry.outputVolume = 1
         engine.disconnectNodeOutput(sampler)
-        engine.connect(sampler, to: split, format: format)
+        engine.connect(sampler, to: eq, format: format)
+        engine.connect(eq, to: compSplit, format: format)
+        engine.connect(compSplit, to: [AVAudioConnectionPoint(node: compressor, bus: 0),
+                                       AVAudioConnectionPoint(node: compDry, bus: 0)], fromBus: 0, format: format)
+        engine.connect(compressor, to: compWet, format: format)
+        engine.connect(compWet, to: compSum, fromBus: 0, toBus: 0, format: format)
+        engine.connect(compDry, to: compSum, fromBus: 0, toBus: 1, format: format)
+        engine.connect(compSum, to: split, format: format)
         var points = [AVAudioConnectionPoint(node: destination, bus: destination.nextAvailableInputBus)]
         points += slots.map { AVAudioConnectionPoint(node: $0.input, bus: 0) }
         engine.connect(split, to: points, fromBus: 0, format: format)
@@ -187,5 +212,65 @@ final class EffectChain {
         for (slot, setting) in zip(slots, settings) {
             slot.apply(setting, bpm: bpm, engine: engine, format: format, queue: queue)
         }
+        let active = settings.filter { $0.isOn }
+        setTone(active.first { $0.type == .tone }?.value(.a) ?? 0.5)
+        let eqSlot = active.first { $0.type == .eq }
+        let gains = [eqSlot?.value(.a), eqSlot?.value(.b), eqSlot?.value(.c)].map { Float((($0 ?? 0.5) - 0.5) * 24) }
+        for (index, gain) in gains.enumerated() { eq.bands[2 + index].gain = gain }
+        if let comp = active.first(where: { $0.type == .compressor }) {
+            let intensity = comp.value(.a)
+            setCompressor(threshold: -4 - 30 * intensity, headroom: 18 - 14 * intensity, makeup: 9 * intensity)
+            compWet.outputVolume = Float(comp.mix)
+            compDry.outputVolume = Float(1 - comp.mix)
+        } else {
+            compWet.outputVolume = 0
+            compDry.outputVolume = 1
+        }
+    }
+
+    private func configureEQ() {
+        eq.globalGain = 0
+        let low = eq.bands[0]          // tone: darker
+        low.filterType = .lowPass
+        low.frequency = 20_000
+        low.bandwidth = 0.7
+        low.bypass = true
+        let high = eq.bands[1]         // tone: brighter
+        high.filterType = .highShelf
+        high.frequency = 3_000
+        high.gain = 0
+        high.bypass = false
+        let shapes: [(AVAudioUnitEQFilterType, Float)] = [(.lowShelf, 120), (.parametric, 1_000), (.highShelf, 6_000)]
+        for (index, shape) in shapes.enumerated() {
+            let band = eq.bands[2 + index]
+            band.filterType = shape.0
+            band.frequency = shape.1
+            band.bandwidth = 1.2
+            band.gain = 0
+            band.bypass = false
+        }
+    }
+
+    /// 0 = dark (low-pass down to 800 Hz), 0.5 = neutral, 1 = bright (+9 dB above 3 kHz).
+    private func setTone(_ value: Double) {
+        if value < 0.49 {
+            let amount = (0.5 - value) * 2
+            eq.bands[0].frequency = Float(20_000 * pow(800.0 / 20_000.0, amount))
+            eq.bands[0].bypass = false
+            eq.bands[1].gain = 0
+        } else {
+            eq.bands[0].bypass = true
+            eq.bands[0].frequency = 20_000
+            eq.bands[1].gain = Float(max(0, value - 0.5) * 2 * 9)
+        }
+    }
+
+    private func setCompressor(threshold: Double, headroom: Double, makeup: Double) {
+        let unit = compressor.audioUnit
+        AudioUnitSetParameter(unit, kDynamicsProcessorParam_Threshold, kAudioUnitScope_Global, 0, AudioUnitParameterValue(threshold), 0)
+        AudioUnitSetParameter(unit, kDynamicsProcessorParam_HeadRoom, kAudioUnitScope_Global, 0, AudioUnitParameterValue(headroom), 0)
+        AudioUnitSetParameter(unit, kDynamicsProcessorParam_AttackTime, kAudioUnitScope_Global, 0, 0.008, 0)
+        AudioUnitSetParameter(unit, kDynamicsProcessorParam_ReleaseTime, kAudioUnitScope_Global, 0, 0.15, 0)
+        AudioUnitSetParameter(unit, kDynamicsProcessorParam_OverallGain, kAudioUnitScope_Global, 0, AudioUnitParameterValue(makeup), 0)
     }
 }

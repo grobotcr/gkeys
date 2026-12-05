@@ -157,7 +157,11 @@ MainComponent::MainComponent()
         s->onOpenEffect = [this, i] (int slot, juce::Rectangle<int> area) { showEffectMenu (i, slot, area); };
         s->onEffectAmount = [this, i] (int slot, double amount)
         {
-            editLayer (i, [slot, amount] (gk::Layer& l) { l.effects[(size_t) slot - 1].mix = amount; });
+            editLayer (i, [slot, amount] (gk::Layer& l)
+            {
+                auto& fx = l.effects[(size_t) slot - 1];
+                gk::setEffectValue (fx, gk::effectParams (fx.type).front().field, amount);
+            });
         };
         s->onToggle = [this, i]
         {
@@ -646,73 +650,121 @@ void MainComponent::showEffectMenu (int layer, int slot, juce::Rectangle<int> sc
     struct Menu : juce::Component
     {
         juce::String title;
-        juce::OwnedArray<FlatButton> choices;
-        Fader mix { false };
-        bool showMix = false;
-        std::function<double()> mixValue;
+        juce::OwnedArray<juce::Component> parts;
+        juce::Rectangle<int> knobPanel, ratePanel;
         void paint (juce::Graphics& g) override
         {
             g.fillAll (GK::panel);
             GK::label (g, title, getLocalBounds().reduced (16, 12).withHeight (16));
-            if (showMix)
+            if (! knobPanel.isEmpty())
             {
-                GK::label (g, "MEZCLA", juce::Rectangle<int> (16, mix.getY(), 70, mix.getHeight()));
-                g.setColour (GK::text);
-                g.setFont (GK::mono (13.0f));
-                g.drawText (juce::String (juce::roundToInt (mixValue() * 100.0)) + "%",
-                            juce::Rectangle<int> (getWidth() - 60, mix.getY(), 44, mix.getHeight()), juce::Justification::centredRight);
+                g.setColour (GK::ground);
+                g.fillRoundedRectangle (knobPanel.toFloat(), 8.0f);
             }
+            if (! ratePanel.isEmpty()) GK::label (g, "VELOCIDAD", ratePanel.withHeight (16));
         }
     };
     auto menu = std::make_unique<Menu>();
-    auto* raw = menu.get();
     menu->title = (midi ? juce::String ("EFECTO MIDI") : "AUDIO 0" + juce::String (slot)) + juce::String::fromUTF8 (" · ") + gk::stripNames[layer];
     juce::Component::SafePointer<MainComponent> safe (this);
-    const int width = 300;
+    const int width = midi ? 300 : 380;
     int y = 36;
+    auto dismiss = [] (juce::Component* c) { if (auto* box = c->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss(); };
+
+    if (! midi && selected != gk::fxNone)
+    {
+        // The effect's knobs.
+        const auto params = gk::effectParams (selected);
+        const auto& fx = l.effects[(size_t) slot - 1];
+        const int knobWidth = 96;
+        menu->knobPanel = { 12, y, width - 24, 118 };
+        int x = (width - (int) params.size() * knobWidth) / 2;
+        for (auto p : params)
+        {
+            auto* k = new ParamKnob();
+            k->name = p.name;
+            k->colour = GK::strips[layer];
+            k->value = gk::effectValue (fx, p.field);
+            k->defaultValue = gk::effectValue (gk::effectDefaults (selected), p.field);
+            k->text = [p] (double v) { return gk::effectValueText (p, v); };
+            k->onChange = [safe, layer, slot, p] (double v)
+            {
+                if (safe != nullptr) safe->editLayer (layer, [slot, p, v] (gk::Layer& target) { gk::setEffectValue (target.effects[(size_t) slot - 1], p.field, v); });
+            };
+            k->setBounds (x, y + 6, knobWidth, 106);
+            x += knobWidth;
+            menu->parts.add (k);
+            menu->addAndMakeVisible (k);
+        }
+        y += 118 + 8;
+    }
+
+    const int columns = midi ? 1 : 2;
+    const int itemWidth = (width - 24 - (columns - 1) * 4) / columns;
+    const int itemHeight = midi ? 46 : 36;
     for (int type = 0; type < count; ++type)
     {
         auto text = midi ? gk::midiEffectLabel (type) : gk::effectLabel (type);
         if (midi) text << "\n" << gk::midiEffectDetail (type);
-        auto* b = menu->choices.add (new FlatButton (text));
+        auto* b = new FlatButton (text);
         b->justification = juce::Justification::centredLeft;
         b->textInset = 12;
-        b->fontSize = midi ? 13.0f : 15.0f;
+        b->fontSize = midi ? 13.0f : 14.0f;
         b->fill = type == selected ? GK::raised : juce::Colours::transparentBlack;
         b->outline = false;
         b->ink = type == selected ? GK::accent : GK::text;
-        const int h = midi ? 46 : 38;
-        b->setBounds (12, y, width - 24, h);
-        y += h + 2;
-        b->onClick = [safe, layer, slot, type, b, midi]
+        const int column = type % columns, row = type / columns;
+        b->setBounds (12 + column * (itemWidth + 4), y + row * (itemHeight + 2), itemWidth, itemHeight);
+        b->onClick = [safe, layer, slot, type, b, midi, dismiss]
         {
             if (safe != nullptr)
                 safe->editLayer (layer, [slot, type, midi] (gk::Layer& target)
                 {
-                    if (midi) target.midiEffect = { type, true };
+                    if (midi) target.midiEffect = { type, true, target.midiEffect.rate };
                     else if (target.effects[(size_t) slot - 1].type != type)
-                        target.effects[(size_t) slot - 1] = { type, true, gk::effectDefaultMix (type) };
+                        target.effects[(size_t) slot - 1] = gk::effectDefaults (type);
                 });
-            if (auto* box = b->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+            if (! (midi && type == gk::midiArpeggiator))
+            {
+                dismiss (b);
+                // Reopen so the new effect's knobs show.
+                if (! midi && type != gk::fxNone && safe != nullptr)
+                {
+                    juce::MessageManager::callAsync ([safe, layer, slot]
+                    {
+                        if (safe != nullptr) safe->showEffectMenu (layer, slot, safe->strips[layer]->effectScreenArea (slot));
+                    });
+                }
+            }
         };
+        menu->parts.add (b);
         menu->addAndMakeVisible (b);
     }
-    if (! midi && selected != gk::fxNone)
+    y += ((count + columns - 1) / columns) * (itemHeight + 2) + 4;
+
+    if (midi && selected == gk::midiArpeggiator)
     {
-        menu->showMix = true;
-        menu->mix.fill = GK::strips[layer];
-        menu->mix.setValue (l.effects[(size_t) slot - 1].mix);
-        menu->mix.setBounds (90, y + 10, width - 90 - 66, 36);
-        menu->mixValue = [raw] { return raw->mix.getValue(); };
-        menu->mix.onChange = [safe, layer, slot, raw] (double v)
+        menu->ratePanel = { 16, y + 4, width - 32, 60 };
+        y += 24;
+        const int w = (width - 24 - 18) / 4;
+        for (int rate = 0; rate < 4; ++rate)
         {
-            if (safe != nullptr) safe->editLayer (layer, [slot, v] (gk::Layer& target) { target.effects[(size_t) slot - 1].mix = v; });
-            raw->repaint();
-        };
-        menu->addAndMakeVisible (menu->mix);
-        y += 56;
+            auto* b = new FlatButton (gk::arpRateNames[rate]);
+            const bool on = rate == l.midiEffect.rate;
+            b->fill = on ? GK::accent : GK::raised;
+            b->ink = on ? GK::onAccent : GK::text;
+            b->setBounds (12 + rate * (w + 6), y, w, 40);
+            b->onClick = [safe, layer, rate, b, dismiss]
+            {
+                if (safe != nullptr) safe->editLayer (layer, [rate] (gk::Layer& target) { target.midiEffect.rate = rate; });
+                dismiss (b);
+            };
+            menu->parts.add (b);
+            menu->addAndMakeVisible (b);
+        }
+        y += 48;
     }
-    menu->setSize (width, y + 10);
+    menu->setSize (width, y + 8);
     juce::CallOutBox::launchAsynchronously (std::move (menu), screenArea, nullptr);
 }
 

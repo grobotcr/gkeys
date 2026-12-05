@@ -204,6 +204,8 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
         on = layer.midiEffect.on;
         caption = "MIDI";
         name = gk::midiEffectLabel (layer.midiEffect.type);
+        if (layer.midiEffect.type == gk::midiArpeggiator)
+            caption = juce::String::fromUTF8 ("MIDI · ") + gk::arpRateNames[juce::jlimit (0, 3, layer.midiEffect.rate)];
     }
     else
     {
@@ -230,7 +232,9 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
     if (hasKnob)
     {
         // Rotary knob, three quarters of a turn, like a hardware mixer.
-        const double amount = juce::jlimit (0.0, 1.0, layer.effects[(size_t) slot - 1].mix);
+        const auto& fxSlot = layer.effects[(size_t) slot - 1];
+        const auto main = gk::effectParams (fxSlot.type).front();
+        const double amount = juce::jlimit (0.0, 1.0, gk::effectValue (fxSlot, main.field));
         auto knob = knobArea (slot).toFloat();
         r.removeFromRight (knob.getWidth());
         const auto centre = knob.getCentre();
@@ -252,7 +256,7 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
         const auto tip = centre.getPointOnCircumference (radius - 3.0f, valueAngle);
         const auto inner = centre.getPointOnCircumference (radius * 0.25f, valueAngle);
         g.drawLine (juce::Line<float> (inner, tip), 1.8f);
-        if (turningSlot == slot) caption = juce::String (juce::roundToInt (amount * 100.0)) + "%";
+        if (turningSlot == slot) caption = gk::effectValueText (main, amount);
     }
     // Power symbol.
     const auto c = power.getCentre();
@@ -286,7 +290,8 @@ void ChannelStrip::mouseDown (const juce::MouseEvent& e)
         if (layer.effects[(size_t) slot - 1].type != gk::fxNone && knobArea (slot).contains (e.getPosition()))
         {
             turningSlot = slot;
-            turnStart = layer.effects[(size_t) slot - 1].mix;
+            const auto& fxSlot = layer.effects[(size_t) slot - 1];
+            turnStart = gk::effectValue (fxSlot, gk::effectParams (fxSlot.type).front().field);
             repaint();
         }
 }
@@ -297,8 +302,10 @@ void ChannelStrip::mouseDrag (const juce::MouseEvent& e)
     turned = true;
     const double value = juce::jlimit (0.0, 1.0, turnStart - e.getDistanceFromDragStartY() / 160.0);
     const double rounded = std::round (value * 100.0) / 100.0;
-    if (std::abs (rounded - layer.effects[(size_t) turningSlot - 1].mix) < 0.005) return;
-    layer.effects[(size_t) turningSlot - 1].mix = rounded;
+    auto& fxSlot = layer.effects[(size_t) turningSlot - 1];
+    const auto field = gk::effectParams (fxSlot.type).front().field;
+    if (std::abs (rounded - gk::effectValue (fxSlot, field)) < 0.005) return;
+    gk::setEffectValue (fxSlot, field, rounded);
     repaint();
     if (onEffectAmount) onEffectAmount (turningSlot, rounded);
 }
@@ -307,12 +314,14 @@ void ChannelStrip::mouseDoubleClick (const juce::MouseEvent& e)
 {
     for (int slot = 1; slot < 4; ++slot)
     {
-        const auto type = layer.effects[(size_t) slot - 1].type;
-        if (type != gk::fxNone && knobArea (slot).contains (e.getPosition()))
+        auto& fxSlot = layer.effects[(size_t) slot - 1];
+        if (fxSlot.type != gk::fxNone && knobArea (slot).contains (e.getPosition()))
         {
-            layer.effects[(size_t) slot - 1].mix = gk::effectDefaultMix (type);
+            const auto field = gk::effectParams (fxSlot.type).front().field;
+            const double value = gk::effectValue (gk::effectDefaults (fxSlot.type), field);
+            gk::setEffectValue (fxSlot, field, value);
             repaint();
-            if (onEffectAmount) onEffectAmount (slot, gk::effectDefaultMix (type));
+            if (onEffectAmount) onEffectAmount (slot, value);
         }
     }
 }
@@ -682,4 +691,48 @@ void KeyboardView::mouseDoubleClick (const juce::MouseEvent& e)
     z.high = 127;
     repaint();
     if (onZone) onZone (z.layer, 0, 127);
+}
+
+void ParamKnob::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    auto knob = b.removeFromTop (b.getHeight() - 34.0f).reduced (6.0f);
+    const float size = juce::jmin (knob.getWidth(), knob.getHeight());
+    knob = knob.withSizeKeepingCentre (size, size);
+    const auto centre = knob.getCentre();
+    const float radius = size * 0.5f - 3.0f;
+    const float startAngle = juce::MathConstants<float>::pi * 1.25f;
+    const float endAngle = juce::MathConstants<float>::pi * 2.75f;
+    const float valueAngle = startAngle + (endAngle - startAngle) * (float) juce::jlimit (0.0, 1.0, value);
+    juce::Path track, fill;
+    track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
+    fill.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, valueAngle, true);
+    juce::PathStrokeType stroke (size * 0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.setColour (juce::Colour (0xff343434));
+    g.strokePath (track, stroke);
+    g.setColour (colour);
+    g.strokePath (fill, stroke);
+    const float inner = radius - size * 0.16f;
+    g.setColour (juce::Colour (0xff1f1f1f));
+    g.fillEllipse (centre.x - inner, centre.y - inner, inner * 2.0f, inner * 2.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.drawLine (juce::Line<float> (centre.getPointOnCircumference (inner * 0.3f, valueAngle),
+                                   centre.getPointOnCircumference (inner - 1.0f, valueAngle)), 2.0f);
+    GK::label (g, name.toUpperCase(), b.removeFromTop (16.0f).toNearestInt(), juce::Justification::centred);
+    g.setColour (turning ? colour : GK::text);
+    g.setFont (GK::mono (12.0f, true));
+    g.drawText (text ? text (value) : juce::String (juce::roundToInt (value * 100.0)) + "%", b, juce::Justification::centred);
+}
+
+void ParamKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    set (std::round (juce::jlimit (0.0, 1.0, start - e.getDistanceFromDragStartY() / 160.0) * 100.0) / 100.0);
+}
+
+void ParamKnob::set (double v)
+{
+    if (std::abs (v - value) < 0.001) return;
+    value = v;
+    repaint();
+    if (onChange) onChange (v);
 }

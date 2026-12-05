@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(GKeysDesktop VERSION 0.17.0 LANGUAGES C CXX)
+project(GKeysDesktop VERSION 0.18.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,7 +17,7 @@ FetchContent_MakeAvailable(JUCE)
 
 juce_add_gui_app(GKeys
   PRODUCT_NAME "G-KEYS"
-  VERSION 0.17.0
+  VERSION 0.18.0
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon.png"
   ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/icon.png"
   COMPANY_NAME "G-KEYS"

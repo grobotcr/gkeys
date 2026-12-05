@@ -73,6 +73,10 @@ void ChannelEffects::reset (Slot& s, int type)
     std::fill (s.shimmerR.begin(), s.shimmerR.end(), 0.0f);
     s.holdL = s.holdR = 0.0f;
     s.holdCount = 0;
+    for (auto& f : s.filters) f.reset();
+    for (auto& f : s.shelves) f.reset();
+    s.lastA = s.lastB = s.lastC = -1.0;
+    s.envelope = 0.0f;
     juce::Reverb::Parameters p;
     p.dryLevel = 0.0f;
     p.width = 1.0f;
@@ -96,10 +100,11 @@ void ChannelEffects::process (float* l, float* r, int n, const std::array<gk::Ef
         {
             // The old effect becomes a tail that fades out over a few seconds.
             const bool ringing = current->lastType != gk::fxNone && current->lastType != gk::fxBitcrusher
-                                 && current->lastType != gk::fxChorus;
+                                 && current->lastType != gk::fxChorus && ! gk::effectIsSerial (current->lastType);
             pair.tailLength = juce::jmax (1, (int) (rate * (current->lastType == gk::fxDelay ? 2.5 : 4.0)));
             pair.tailLeft = ringing ? pair.tailLength : 0;
             pair.tailMix = current->mix;
+            tailParams[i] = slot;
             pair.active = 1 - pair.active;
             current = &pair.procs[(size_t) pair.active];
             reset (*current, type);
@@ -108,14 +113,14 @@ void ChannelEffects::process (float* l, float* r, int n, const std::array<gk::Ef
         // Smooth the amount so turning a knob never clicks.
         const float target = (float) juce::jlimit (0.0, 1.0, slot.mix);
         current->mix += (target - current->mix) * juce::jmin (1.0f, (float) n / (float) (rate * 0.05));
-        run (*current, type, l, r, n, current->mix, bpm);
+        run (*current, slot, type, l, r, n, current->mix, bpm);
 
         if (pair.tailLeft > 0)
         {
             auto& tail = pair.procs[(size_t) (1 - pair.active)];
             std::fill (tailL.begin(), tailL.begin() + n, 0.0f);
             std::fill (tailR.begin(), tailR.begin() + n, 0.0f);
-            run (tail, tail.lastType, tailL.data(), tailR.data(), n, pair.tailMix, bpm);
+            run (tail, tailParams[i], tail.lastType, tailL.data(), tailR.data(), n, pair.tailMix, bpm);
             for (int k = 0; k < n; ++k)
             {
                 const float fade = (float) juce::jmax (0, pair.tailLeft - k) / (float) pair.tailLength;
@@ -128,12 +133,15 @@ void ChannelEffects::process (float* l, float* r, int n, const std::array<gk::Ef
     }
 }
 
-void ChannelEffects::run (Slot& s, int type, float* l, float* r, int n, float mix, int bpm)
+void ChannelEffects::run (Slot& s, const gk::EffectSlot& p, int type, float* l, float* r, int n, float mix, int bpm)
 {
     switch (type)
     {
+        case gk::fxTone: tone (s, p, l, r, n, mix); break;
+        case gk::fxEq: equalize (s, p, l, r, n, mix); break;
+        case gk::fxCompressor: compress (s, p, l, r, n, mix); break;
         case gk::fxChorus: chorus (s, l, r, n, mix); break;
-        case gk::fxDelay: delay (s, l, r, n, mix, bpm); break;
+        case gk::fxDelay: delay (s, p, l, r, n, mix, bpm); break;
         case gk::fxHall:
         case gk::fxSpace: reverb (s, l, r, n, mix); break;
         case gk::fxShimmer: shimmer (s, l, r, n, mix); break;
@@ -159,18 +167,19 @@ void ChannelEffects::chorus (Slot& s, float* l, float* r, int n, float mix)
     }
 }
 
-void ChannelEffects::delay (Slot& s, float* l, float* r, int n, float mix, int bpm)
+void ChannelEffects::delay (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix, int bpm)
 {
-    // A dotted eighth at the song's tempo, with softened repeats.
+    // Time in beats of the song's tempo (a dotted eighth by default), softened repeats.
     const float time = juce::jmin ((float) s.delay.size() - 4.0f,
-                                   (float) (rate * 60.0 / juce::jlimit (40, 220, bpm) * 0.75));
+                                   (float) (rate * 60.0 / juce::jlimit (40, 220, bpm) * gk::delayDivisionBeats (p.a)));
+    const float feedback = (float) juce::jlimit (0.0, 1.0, p.b) * 0.9f;
     for (int i = 0; i < n; ++i)
     {
         const float echoL = s.delay.readL (time), echoR = s.delay.readR (time);
         s.feedbackL += 0.35f * (echoL - s.feedbackL);
         s.feedbackR += 0.35f * (echoR - s.feedbackR);
         // Ping-pong: each side feeds the other.
-        s.delay.push (l[i] + s.feedbackR * 0.38f, r[i] + s.feedbackL * 0.38f);
+        s.delay.push (l[i] + s.feedbackR * feedback, r[i] + s.feedbackL * feedback);
         l[i] += echoL * mix;
         r[i] += echoR * mix;
     }
@@ -220,6 +229,89 @@ void ChannelEffects::shimmer (Slot& s, float* l, float* r, int n, float mix)
         l[i] += wetL[(size_t) i] * mix * 1.6f;
         r[i] += wetR[(size_t) i] * mix * 1.6f;
     }
+}
+
+void ChannelEffects::blend (const float* wl, const float* wr, float* l, float* r, int n, float mix)
+{
+    for (int i = 0; i < n; ++i)
+    {
+        l[i] += (wl[i] - l[i]) * mix;
+        r[i] += (wr[i] - r[i]) * mix;
+    }
+}
+
+void ChannelEffects::tone (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
+{
+    // 0 = dark (low-pass down to 800 Hz), 0.5 = neutral, 1 = bright (+9 dB above 3 kHz).
+    if (p.a != s.lastA)
+    {
+        s.lastA = p.a;
+        const double dark = juce::jmax (0.0, 0.5 - p.a) * 2.0;
+        const double bright = juce::jmax (0.0, p.a - 0.5) * 2.0;
+        const double cutoff = juce::jmin (rate * 0.45, 20000.0 * std::pow (800.0 / 20000.0, dark));
+        const auto low = juce::IIRCoefficients::makeLowPass (rate, cutoff, 0.707);
+        const auto shelf = juce::IIRCoefficients::makeHighShelf (rate, 3000.0, 0.707, juce::Decibels::decibelsToGain (bright * 9.0));
+        s.filters[0].setCoefficients (low);
+        s.filters[1].setCoefficients (low);
+        s.shelves[0].setCoefficients (shelf);
+        s.shelves[1].setCoefficients (shelf);
+    }
+    std::copy (l, l + n, wetL.begin());
+    std::copy (r, r + n, wetR.begin());
+    s.filters[0].processSamples (wetL.data(), n);
+    s.filters[1].processSamples (wetR.data(), n);
+    s.shelves[0].processSamples (wetL.data(), n);
+    s.shelves[1].processSamples (wetR.data(), n);
+    blend (wetL.data(), wetR.data(), l, r, n, mix);
+}
+
+void ChannelEffects::equalize (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
+{
+    // Graves 120 Hz, medios 1 kHz, agudos 6 kHz, each -12 to +12 dB.
+    if (p.a != s.lastA || p.b != s.lastB || p.c != s.lastC)
+    {
+        s.lastA = p.a; s.lastB = p.b; s.lastC = p.c;
+        auto gain = [] (double v) { return (float) juce::Decibels::decibelsToGain ((v - 0.5) * 24.0); };
+        const auto low = juce::IIRCoefficients::makeLowShelf (rate, 120.0, 0.707, gain (p.a));
+        const auto mid = juce::IIRCoefficients::makePeakFilter (rate, 1000.0, 0.8, gain (p.b));
+        const auto high = juce::IIRCoefficients::makeHighShelf (rate, 6000.0, 0.707, gain (p.c));
+        s.filters[0].setCoefficients (low);  s.filters[1].setCoefficients (low);
+        s.filters[2].setCoefficients (mid);  s.filters[3].setCoefficients (mid);
+        s.filters[4].setCoefficients (high); s.filters[5].setCoefficients (high);
+    }
+    std::copy (l, l + n, wetL.begin());
+    std::copy (r, r + n, wetR.begin());
+    for (int k = 0; k < 6; k += 2)
+    {
+        s.filters[(size_t) k].processSamples (wetL.data(), n);
+        s.filters[(size_t) k + 1].processSamples (wetR.data(), n);
+    }
+    blend (wetL.data(), wetR.data(), l, r, n, mix);
+}
+
+void ChannelEffects::compress (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
+{
+    // Intensidad lowers the threshold and raises the ratio; Cantidad blends it with
+    // the original (parallel compression).
+    const float intensity = (float) juce::jlimit (0.0, 1.0, p.a);
+    const float threshold = -4.0f - 30.0f * intensity;     // dB
+    const float ratio = 1.5f + 6.5f * intensity;
+    const float makeup = juce::Decibels::decibelsToGain (-threshold * (1.0f - 1.0f / ratio) * 0.5f);
+    const float attack = std::exp (-1.0f / (float) (rate * 0.008));
+    const float release = std::exp (-1.0f / (float) (rate * 0.15));
+    for (int i = 0; i < n; ++i)
+    {
+        const float level = juce::jmax (std::abs (l[i]), std::abs (r[i]));
+        s.envelope = level > s.envelope ? attack * s.envelope + (1.0f - attack) * level
+                                        : release * s.envelope + (1.0f - release) * level;
+        const float db = juce::Decibels::gainToDecibels (s.envelope + 1.0e-9f);
+        const float over = db - threshold;
+        const float reduction = over > 0.0f ? over * (1.0f - 1.0f / ratio) : 0.0f;
+        const float gain = juce::Decibels::decibelsToGain (-reduction) * makeup;
+        wetL[(size_t) i] = l[i] * gain;
+        wetR[(size_t) i] = r[i] * gain;
+    }
+    blend (wetL.data(), wetR.data(), l, r, n, mix);
 }
 
 void ChannelEffects::crush (Slot& s, float* l, float* r, int n, float mix)
