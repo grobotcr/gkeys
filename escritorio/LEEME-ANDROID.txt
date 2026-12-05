@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.19
+G-KEYS PARA TABLET ANDROID · prueba 0.20
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -114,3 +114,7 @@ NOVEDADES 0.19
 - Pads físicos: en Controles MIDI, sección PADS DE EFECTOS, toca "Efecto 1…12"
   y luego el pad del Oxygen que quieras. También "Volumen de los efectos" para
   una perilla o fader.
+
+NOVEDADES 0.20
+- Efecto nuevo: Cutoff (filtro con resonancia). Perillas: Cutoff (de 80 Hz a
+  20 kHz) y Resonancia.

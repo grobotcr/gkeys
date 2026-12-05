@@ -47,12 +47,13 @@ struct Layer: Codable, Equatable {
 }
 
 enum EffectType: String, Codable, CaseIterable, Identifiable {
-    case none, tone, eq, compressor, chorus, delay, hall, space, shimmer, bitcrusher
+    case none, tone, cutoff, eq, compressor, chorus, delay, hall, space, shimmer, bitcrusher
     var id: String { rawValue }
     var label: String {
         switch self {
         case .none: "Vacío"
         case .tone: "Tono"
+        case .cutoff: "Cutoff"
         case .eq: "Ecualizador"
         case .compressor: "Compresor"
         case .chorus: "Chorus"
@@ -76,12 +77,13 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
     }
     var defaultMix: Double { EffectSlot.defaults(self).mix }
     /// Effects that change the sound itself (in series) rather than adding to it.
-    var isSerial: Bool { self == .tone || self == .eq || self == .compressor }
+    var isSerial: Bool { self == .tone || self == .cutoff || self == .eq || self == .compressor }
     /// The knobs this effect has; the first one is the knob on the channel strip.
     var parameters: [EffectParameter] {
         switch self {
         case .none: []
         case .tone: [.init(.a, "Tono", .tone)]
+        case .cutoff: [.init(.a, "Cutoff", .hertz), .init(.b, "Resonancia", .percent)]
         case .eq: [.init(.a, "Graves", .decibels), .init(.b, "Medios", .decibels), .init(.c, "Agudos", .decibels)]
         case .compressor: [.init(.a, "Intensidad", .percent), .init(.mix, "Cantidad", .percent)]
         case .delay: [.init(.mix, "Volumen", .percent), .init(.a, "Tiempo", .division), .init(.b, "Repeticiones", .percent)]
@@ -92,7 +94,7 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
 
 struct EffectParameter: Identifiable {
     enum Field { case mix, a, b, c }
-    enum Format { case percent, decibels, tone, division }
+    enum Format { case percent, decibels, tone, division, hertz }
     let field: Field
     let name: String
     let format: Format
@@ -109,6 +111,9 @@ struct EffectParameter: Identifiable {
             let amount = Int((abs(value - 0.5) * 200).rounded())
             return amount == 0 ? "Neutro" : value < 0.5 ? "Oscuro \(amount)" : "Brillante \(amount)"
         case .division: return EffectSlot.divisionNames[EffectSlot.divisionIndex(value)]
+        case .hertz:
+            let hz = EffectSlot.cutoffHz(value)
+            return hz >= 1000 ? String(format: hz >= 10_000 ? "%.0f kHz" : "%.1f kHz", hz / 1000) : "\(Int(hz.rounded())) Hz"
         }
     }
 }
@@ -128,10 +133,14 @@ struct EffectSlot: Codable, Equatable {
         max(0, min(divisions.count - 1, Int((value * Double(divisions.count - 1)).rounded())))
     }
 
+    /// Cutoff knob (0-1) to Hz, 80 Hz to 20 kHz.
+    static func cutoffHz(_ value: Double) -> Double { 80 * pow(20_000.0 / 80.0, max(0, min(1, value))) }
+
     static func defaults(_ type: EffectType) -> EffectSlot {
         switch type {
         case .none: EffectSlot()
         case .tone: EffectSlot(type: type, mix: 1, a: 0.5)
+        case .cutoff: EffectSlot(type: type, mix: 1, a: 0.7, b: 0.25)
         case .eq: EffectSlot(type: type, mix: 1, a: 0.5, b: 0.5, c: 0.5)
         case .compressor: EffectSlot(type: type, mix: 1, a: 0.4)
         case .chorus: EffectSlot(type: type, mix: 0.5)

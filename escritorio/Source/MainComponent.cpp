@@ -265,7 +265,7 @@ MainComponent::MainComponent()
     {
         session.libraryFolders = folders;
         save();
-        library.setFolders (folders, session.hiddenSounds);
+        library.setFolders (folders, session.hiddenSounds, session.libraryFiles);
     };
     libraryView.octaveFor = [this] (const gk::SoundRef& ref) { return soundOctave (ref); };
     libraryView.onShiftOctave = [this] (const gk::SoundRef& ref, int delta)
@@ -276,6 +276,16 @@ MainComponent::MainComponent()
         else session.soundOctaves[key] = value;
         save();
         pushShifts();
+    };
+    libraryView.onFilesAdded = [this] (const juce::StringArray& paths)
+    {
+        for (auto& p : paths) session.libraryFiles.addIfNotAlreadyThere (p);
+        // A file that had been removed comes back when added again.
+        for (auto& p : paths)
+            for (int i = session.hiddenSounds.size(); --i >= 0;)
+                if (session.hiddenSounds[i].contains (p)) session.hiddenSounds.remove (i);
+        save();
+        library.setFolders (session.libraryFolders, session.hiddenSounds, session.libraryFiles);
     };
     libraryView.categoryFor = [this] (const gk::SoundRef& ref)
     {
@@ -290,14 +300,16 @@ MainComponent::MainComponent()
     };
     libraryView.onHide = [this] (const gk::SoundRef& ref)
     {
-        session.hiddenSounds.addIfNotAlreadyThere (gk::soundKey (ref));
+        // A file added on its own leaves the list; a sound inside a folder is hidden.
+        if (ref.kind != "sf2" && session.libraryFiles.contains (ref.path)) session.libraryFiles.removeString (ref.path);
+        else session.hiddenSounds.addIfNotAlreadyThere (gk::soundKey (ref));
         save();
-        library.setFolders (session.libraryFolders, session.hiddenSounds);
+        library.setFolders (session.libraryFolders, session.hiddenSounds, session.libraryFiles);
     };
     libraryView.onRescan = [this]
     {
         if (platform::isAndroid) platform::androidSoundsFolder().createDirectory();
-        library.setFolders (session.libraryFolders, session.hiddenSounds);
+        library.setFolders (session.libraryFolders, session.hiddenSounds, session.libraryFiles);
     };
     libraryView.onLoad = [this] (int strip, const gk::SoundRef& ref)
     {
@@ -332,7 +344,7 @@ MainComponent::MainComponent()
         libraryView.setVisible (false);
     };
     addChildComponent (libraryView);
-    library.setFolders (session.libraryFolders, session.hiddenSounds);
+    library.setFolders (session.libraryFolders, session.hiddenSounds, session.libraryFiles);
     engine.setMaster (session.master);
     engine.setPadLevel (session.padVolume);
     engine.setReverb (session.reverb);
@@ -1034,7 +1046,7 @@ void MainComponent::showMenu()
         {
             session.hiddenSounds.clear();
             save();
-            library.setFolders (session.libraryFolders, session.hiddenSounds);
+            library.setFolders (session.libraryFolders, session.hiddenSounds, session.libraryFiles);
         }
     });
 }

@@ -25,7 +25,9 @@ class Library : private juce::Thread
 public:
     Library();
     ~Library() override;
-    void setFolders (const juce::StringArray& folders, const juce::StringArray& hidden = {});
+    /// files: sounds added one by one (SF2, SFZ or a single audio file), outside those folders.
+    void setFolders (const juce::StringArray& folders, const juce::StringArray& hidden = {},
+                     const juce::StringArray& files = {});
     std::vector<LibraryEntry> entries() const;
     bool isScanning() const { return isThreadRunning(); }
     std::function<void()> onChanged; // message thread
@@ -34,7 +36,7 @@ public:
 
 private:
     void run() override;
-    juce::StringArray folders, hiddenKeys;
+    juce::StringArray folders, hiddenKeys, singleFiles;
     std::vector<LibraryEntry> found;
     mutable juce::CriticalSection lock;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);

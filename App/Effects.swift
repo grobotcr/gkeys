@@ -51,7 +51,7 @@ final class EffectUnit {
             distortion.loadFactoryPreset(.multiDecimated2)
             distortion.wetDryMix = 100
             chains.append([distortion])
-        case .none, .tone, .eq, .compressor:
+        case .none, .tone, .cutoff, .eq, .compressor:
             break // the series effects live in the channel's fixed stage
         }
         nodes = chains.flatMap { $0 }
@@ -172,7 +172,7 @@ final class EffectChain {
     // The series stage, always in place and neutral when unused, so turning these
     // effects on, off or changing them never rewires anything:
     // sampler → EQ (tone + 3 bands) → [compressor | dry] → splitter.
-    private let eq = AVAudioUnitEQ(numberOfBands: 5)
+    private let eq = AVAudioUnitEQ(numberOfBands: 6)
     private let compSplit = AVAudioMixerNode()
     private let compressor = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
@@ -214,6 +214,14 @@ final class EffectChain {
         }
         let active = settings.filter { $0.isOn }
         setTone(active.first { $0.type == .tone }?.value(.a) ?? 0.5)
+        if let cut = active.first(where: { $0.type == .cutoff }) {
+            let band = eq.bands[5]
+            band.frequency = Float(min(20_000, EffectSlot.cutoffHz(cut.value(.a))))
+            band.bandwidth = Float(2.0 - 1.85 * cut.value(.b))   // narrower = more resonance
+            band.bypass = false
+        } else {
+            eq.bands[5].bypass = true
+        }
         let eqSlot = active.first { $0.type == .eq }
         let gains = [eqSlot?.value(.a), eqSlot?.value(.b), eqSlot?.value(.c)].map { Float((($0 ?? 0.5) - 0.5) * 24) }
         for (index, gain) in gains.enumerated() { eq.bands[2 + index].gain = gain }
@@ -240,6 +248,11 @@ final class EffectChain {
         high.frequency = 3_000
         high.gain = 0
         high.bypass = false
+        let cut = eq.bands[5]          // Cutoff effect: resonant low-pass
+        cut.filterType = .resonantLowPass
+        cut.frequency = 20_000
+        cut.bandwidth = 1.5
+        cut.bypass = true
         let shapes: [(AVAudioUnitEQFilterType, Float)] = [(.lowShelf, 120), (.parametric, 1_000), (.highShelf, 6_000)]
         for (index, shape) in shapes.enumerated() {
             let band = eq.bands[2 + index]

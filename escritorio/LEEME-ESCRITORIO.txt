@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.19
+G-KEYS PARA MAC Y WINDOWS · prueba 0.20
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -127,3 +127,10 @@ NOVEDADES 0.19
 - Pads físicos: en Controles MIDI, sección PADS DE EFECTOS, toca "Efecto 1…12"
   y luego el pad del Oxygen que quieras. También "Volumen de los efectos" para
   una perilla o fader.
+
+NOVEDADES 0.20
+- Efecto nuevo: Cutoff (filtro con resonancia). Perillas: Cutoff (de 80 Hz a
+  20 kHz) y Resonancia.
+- Biblioteca: "Agregar archivos…" agrega solo los archivos que eliges (puedes
+  elegir varios a la vez), no su carpeta. Aparecen como "Archivos agregados".
+  Para una carpeta completa sigue estando "+ Agregar carpeta".

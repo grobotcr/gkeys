@@ -138,6 +138,7 @@ void ChannelEffects::run (Slot& s, const gk::EffectSlot& p, int type, float* l, 
     switch (type)
     {
         case gk::fxTone: tone (s, p, l, r, n, mix); break;
+        case gk::fxCutoff: cutoff (s, p, l, r, n, mix); break;
         case gk::fxEq: equalize (s, p, l, r, n, mix); break;
         case gk::fxCompressor: compress (s, p, l, r, n, mix); break;
         case gk::fxChorus: chorus (s, l, r, n, mix); break;
@@ -262,6 +263,32 @@ void ChannelEffects::tone (Slot& s, const gk::EffectSlot& p, float* l, float* r,
     s.filters[1].processSamples (wetR.data(), n);
     s.shelves[0].processSamples (wetL.data(), n);
     s.shelves[1].processSamples (wetR.data(), n);
+    blend (wetL.data(), wetR.data(), l, r, n, mix);
+}
+
+void ChannelEffects::cutoff (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
+{
+    // A resonant low-pass: Cutoff 80 Hz to 20 kHz, Resonancia from flat to a strong peak.
+    if (p.a != s.lastA || p.b != s.lastB)
+    {
+        // Move gently towards the knob so sweeping it never clicks.
+        const double target = p.a;
+        const double from = s.lastA < 0.0 ? target : s.lastA;
+        const double now = std::abs (target - from) < 0.02 ? target : from + (target - from) * 0.35;
+        s.lastA = now;
+        s.lastB = p.b;
+        const double hz = juce::jmin (rate * 0.45, gk::cutoffHz (now));
+        const auto c = juce::IIRCoefficients::makeLowPass (rate, hz, 0.707 + juce::jlimit (0.0, 1.0, p.b) * 7.0);
+        s.filters[0].setCoefficients (c);
+        s.filters[1].setCoefficients (c);
+    }
+    std::copy (l, l + n, wetL.begin());
+    std::copy (r, r + n, wetR.begin());
+    s.filters[0].processSamples (wetL.data(), n);
+    s.filters[1].processSamples (wetR.data(), n);
+    // Resonance raises the level around the cutoff; keep the overall level steady.
+    const float trim = 1.0f / (1.0f + (float) juce::jlimit (0.0, 1.0, p.b) * 1.2f);
+    for (int i = 0; i < n; ++i) { wetL[(size_t) i] *= trim; wetR[(size_t) i] *= trim; }
     blend (wetL.data(), wetR.data(), l, r, n, mix);
 }
 

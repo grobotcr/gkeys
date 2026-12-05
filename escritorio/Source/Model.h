@@ -26,7 +26,7 @@ juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
 /// Audio effects, in the same order and with the same ids as the iPad app.
-enum EffectType { fxNone = 0, fxTone, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
+enum EffectType { fxNone = 0, fxTone, fxCutoff, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
 extern const char* const effectIds[effectTypeCount];
 juce::String effectLabel (int type);
 juce::String effectShortLabel (int type); // fits a channel strip
@@ -50,13 +50,13 @@ struct EffectSlot
 /// A starting point for each effect.
 EffectSlot effectDefaults (int type);
 /// Effects that change the sound itself (in series) rather than adding to it.
-inline bool effectIsSerial (int type) { return type == fxTone || type == fxEq || type == fxCompressor; }
+inline bool effectIsSerial (int type) { return type == fxTone || type == fxCutoff || type == fxEq || type == fxCompressor; }
 
 /// The knobs of an effect; the first one is the knob on the channel strip.
 struct EffectParam
 {
     enum Field { mix, a, b, c };
-    enum Format { percent, decibels, tone, division };
+    enum Format { percent, decibels, tone, division, hertz };
     Field field;
     juce::String name;
     Format format;
@@ -68,6 +68,8 @@ juce::String effectValueText (const EffectParam&, double value);
 /// Delay times in beats of the song's tempo.
 constexpr int delayDivisionCount = 7;
 double delayDivisionBeats (double value);
+/// Cutoff knob (0-1) to Hz, 80 Hz to 20 kHz.
+double cutoffHz (double value);
 int delayDivisionIndex (double value);
 
 struct MidiEffectSlot
@@ -166,6 +168,7 @@ struct Session
     std::map<juce::String, int> soundOctaves;
     juce::StringArray hiddenSounds;    // sound keys removed from the library
     std::map<juce::String, juce::String> soundCategories; // categories chosen by hand
+    juce::StringArray libraryFiles;    // sounds added one by one, outside the folders
     std::array<FxPad, 12> fxPads;      // the pad panel's second mode
     double fxVolume = 0.8;
     int padPanelMode = 0;              // 0 pads de tonalidad, 1 efectos

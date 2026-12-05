@@ -11,13 +11,14 @@ Library::~Library()
     stopThread (4000);
 }
 
-void Library::setFolders (const juce::StringArray& f, const juce::StringArray& hidden)
+void Library::setFolders (const juce::StringArray& f, const juce::StringArray& hidden, const juce::StringArray& files)
 {
     stopThread (4000);
     {
         const juce::ScopedLock sl (lock);
         folders = f;
         hiddenKeys = hidden;
+        singleFiles = files;
     }
     startThread (juce::Thread::Priority::low);
 }
@@ -47,11 +48,12 @@ juce::String Library::guessCategory (const juce::String& text)
 
 void Library::run()
 {
-    juce::StringArray roots, hidden;
+    juce::StringArray roots, hidden, singles;
     {
         const juce::ScopedLock sl (lock);
         roots = folders;
         hidden = hiddenKeys;
+        singles = singleFiles;
     }
     // The same file in two folders (same name and size) is listed once.
     std::map<juce::String, bool> seenFiles;
@@ -150,6 +152,68 @@ void Library::run()
             e.hasInfo = true;
             for (auto& f : files) e.bytes += f.getSize();
             e.note = juce::String::fromUTF8 ("Carpeta de muestras. G-KEYS leyó la nota de cada archivo por su nombre.");
+            result.push_back (e);
+        }
+    }
+
+    // Sounds added one by one.
+    for (auto& path : singles)
+    {
+        if (threadShouldExit()) return;
+        juce::File file (path);
+        if (! file.existsAsFile() || ! firstTime (file)) continue;
+        const auto display = juce::String::fromUTF8 ("Archivos agregados");
+        if (file.hasFileExtension ("sf2"))
+        {
+            auto presets = sources::readSf2Presets (file);
+            for (auto& p : presets)
+            {
+                LibraryEntry e;
+                e.ref.kind = "sf2";
+                e.ref.path = file.getFullPathName();
+                e.ref.preset = p.bank * 128 + p.program;
+                e.ref.name = presets.size() == 1 ? file.getFileNameWithoutExtension()
+                                                 : file.getFileNameWithoutExtension() + juce::String::fromUTF8 (" · ") + p.name;
+                e.category = p.bank >= 128 ? juce::String::fromUTF8 ("Percusión") : guessCategory (e.ref.name);
+                e.source = display;
+                e.bytes = file.getSize();
+                e.note = "Banco SF2.";
+                result.push_back (e);
+            }
+        }
+        else if (file.hasFileExtension ("sfz"))
+        {
+            juce::String error;
+            std::vector<juce::File> samples;
+            auto zones = sources::parseSfz (file, error, &samples);
+            if (zones.empty()) continue;
+            LibraryEntry e;
+            e.ref.kind = "sfz";
+            e.ref.path = file.getFullPathName();
+            e.ref.name = file.getFileNameWithoutExtension();
+            e.category = guessCategory (file.getFullPathName());
+            e.source = display;
+            e.info = sources::describe (zones);
+            e.hasInfo = true;
+            for (auto& s : samples) e.bytes += s.getSize();
+            e.note = "Instrumento SFZ.";
+            result.push_back (e);
+        }
+        else if (sources::isAudioFile (file))
+        {
+            std::vector<juce::File> files;
+            auto zones = sources::mapSampleFolder (file, files);
+            if (zones.empty()) continue;
+            LibraryEntry e;
+            e.ref.kind = "wav";
+            e.ref.path = file.getFullPathName();
+            e.ref.name = file.getFileNameWithoutExtension();
+            e.category = guessCategory (file.getFullPathName());
+            e.source = display;
+            e.info = sources::describe (zones);
+            e.hasInfo = true;
+            e.bytes = file.getSize();
+            e.note = juce::String::fromUTF8 ("Una muestra de audio, repartida en todo el teclado.");
             result.push_back (e);
         }
     }

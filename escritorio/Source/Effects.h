@@ -68,6 +68,7 @@ private:
     };
     void run (Slot&, const gk::EffectSlot& params, int type, float* l, float* r, int n, float mix, int bpm);
     void tone (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void cutoff (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void equalize (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void compress (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void blend (const float* wl, const float* wr, float* l, float* r, int n, float mix);

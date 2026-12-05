@@ -290,28 +290,33 @@ void LibraryComponent::listBoxItemDoubleClicked (int row, const juce::MouseEvent
 
 void LibraryComponent::chooseFolder (bool fileMode)
 {
-    chooser = std::make_unique<juce::FileChooser> (fileMode ? juce::String::fromUTF8 ("Elige un sonido (SF2, SFZ o WAV)")
+    chooser = std::make_unique<juce::FileChooser> (fileMode ? juce::String::fromUTF8 ("Elige uno o varios sonidos (SF2, SFZ o WAV)")
                                                             : juce::String::fromUTF8 ("Elige una carpeta con sonidos"),
                                                    juce::File::getSpecialLocation (juce::File::userMusicDirectory),
                                                    fileMode ? "*.sf2;*.sfz;*.wav;*.aif;*.aiff;*.flac" : "");
     const int flags = juce::FileBrowserComponent::openMode
-                    | (fileMode ? juce::FileBrowserComponent::canSelectFiles : juce::FileBrowserComponent::canSelectDirectories);
+                    | (fileMode ? juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems
+                                : juce::FileBrowserComponent::canSelectDirectories);
     chooser->launchAsync (flags, [this, fileMode] (const juce::FileChooser& fc)
     {
-        auto picked = fc.getResult();
-        if (picked == juce::File()) return;
-        auto folder = fileMode ? picked.getParentDirectory() : picked;
-        if (! folders.contains (folder.getFullPathName()))
-        {
-            folders.add (folder.getFullPathName());
-            if (onFoldersChanged) onFoldersChanged (folders);
-        }
+        const auto picked = fc.getResults();
+        if (picked.isEmpty()) return;
         if (fileMode)
         {
+            // Only the chosen files are added, never the folder they are in.
+            juce::StringArray paths;
+            for (auto& file : picked) if (file.existsAsFile()) paths.add (file.getFullPathName());
+            if (paths.isEmpty()) return;
+            const auto& last = picked.getLast();
             selectedRef = {};
-            selectedRef.path = picked.getFullPathName();
-            selectedRef.kind = picked.hasFileExtension ("sfz") ? "sfz" : picked.hasFileExtension ("sf2") ? "sf2" : "wav";
-            if (selectedRef.kind == "wav") selectedRef.path = folder.getFullPathName();
+            selectedRef.path = last.getFullPathName();
+            selectedRef.kind = last.hasFileExtension ("sfz") ? "sfz" : last.hasFileExtension ("sf2") ? "sf2" : "wav";
+            if (onFilesAdded) onFilesAdded (paths);
+        }
+        else if (! folders.contains (picked[0].getFullPathName()))
+        {
+            folders.add (picked[0].getFullPathName());
+            if (onFoldersChanged) onFoldersChanged (folders);
         }
         repaint();
     });

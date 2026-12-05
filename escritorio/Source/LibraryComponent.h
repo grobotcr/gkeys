@@ -16,6 +16,7 @@ public:
     std::function<void (const gk::SoundRef&)> onAudition;
     std::function<void()> onClose;
     std::function<void (const juce::StringArray&)> onFoldersChanged;
+    std::function<void (const juce::StringArray&)> onFilesAdded;   // individual sound files
     std::function<void()> onRescan;
     std::function<int (const gk::SoundRef&)> octaveFor;               // per-sound octave correction
     std::function<void (const gk::SoundRef&, int delta)> onShiftOctave; // delta 0 = back to original
@@ -50,7 +51,7 @@ private:
     gk::SoundRef selectedRef;
 
     FlatButton back { juce::String::fromUTF8 ("Escenario") }, addFolder { "+ Agregar carpeta" },
-               importFile { juce::String::fromUTF8 ("Importar archivo…") }, listen { "Escuchar" }, load,
+               importFile { juce::String::fromUTF8 ("Agregar archivos…") }, listen { "Escuchar" }, load,
                octaveDown { "-" }, octaveUp { "+" }, hideButton { juce::String::fromUTF8 ("Categoría, quitar y más…") };
     juce::TextEditor search;
     juce::OwnedArray<FlatButton> categoryButtons, formatButtons, stripButtons;

@@ -152,7 +152,7 @@ juce::File dataFolder()
     return dir;
 }
 
-const char* const effectIds[effectTypeCount] = { "none", "tone", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher" };
+const char* const effectIds[effectTypeCount] = { "none", "tone", "cutoff", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher" };
 const char* const arpRateNames[4] = { "1/4", "1/8", "1/8 T", "1/16" };
 const char* const midiEffectIds[midiEffectTypeCount] = { "none", "octaveUp", "octaveDown", "easyChord", "arpeggiator" };
 
@@ -161,6 +161,7 @@ juce::String effectLabel (int type)
     switch (type)
     {
         case fxTone: return "Tono";
+        case fxCutoff: return "Cutoff";
         case fxEq: return "Ecualizador";
         case fxCompressor: return "Compresor";
         case fxChorus: return "Chorus";
@@ -195,6 +196,7 @@ EffectSlot effectDefaults (int type)
     switch (type)
     {
         case fxTone: s.mix = 1.0; break;
+        case fxCutoff: s.mix = 1.0; s.a = 0.7; s.b = 0.25; break;
         case fxEq: s.mix = 1.0; break;
         case fxCompressor: s.mix = 1.0; s.a = 0.4; break;
         case fxChorus: s.mix = 0.5; break;
@@ -215,6 +217,7 @@ std::vector<EffectParam> effectParams (int type)
     {
         case fxNone: return {};
         case fxTone: return { { P::a, "Tono", P::tone } };
+        case fxCutoff: return { { P::a, "Cutoff", P::hertz }, { P::b, "Resonancia", P::percent } };
         case fxEq: return { { P::a, "Graves", P::decibels }, { P::b, "Medios", P::decibels }, { P::c, "Agudos", P::decibels } };
         case fxCompressor: return { { P::a, "Intensidad", P::percent }, { P::mix, "Cantidad", P::percent } };
         case fxDelay: return { { P::mix, "Volumen", P::percent }, { P::a, "Tiempo", P::division }, { P::b, "Repeticiones", P::percent } };
@@ -245,6 +248,8 @@ void setEffectValue (EffectSlot& s, EffectParam::Field f, double v)
     }
 }
 
+double cutoffHz (double value) { return 80.0 * std::pow (20000.0 / 80.0, juce::jlimit (0.0, 1.0, value)); }
+
 int delayDivisionIndex (double value)
 {
     return juce::jlimit (0, delayDivisionCount - 1, juce::roundToInt (value * (delayDivisionCount - 1)));
@@ -264,6 +269,11 @@ juce::String effectValueText (const EffectParam& p, double v)
         {
             const double db = (v - 0.5) * 24.0;
             return std::abs (db) < 0.25 ? juce::String ("0 dB") : (db > 0 ? "+" : "") + juce::String (db, 1) + " dB";
+        }
+        case EffectParam::hertz:
+        {
+            const double hz = cutoffHz (v);
+            return hz >= 1000.0 ? juce::String (hz / 1000.0, hz >= 10000.0 ? 0 : 1) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz";
         }
         case EffectParam::tone:
         {
@@ -465,6 +475,8 @@ Session loadSession()
             pad.volume = juce::jlimit (0.0, 1.0, (double) p.getProperty ("volume", 0.8));
         }
     s.fxVolume = juce::jlimit (0.0, 1.0, (double) root.getProperty ("fxVolume", 0.8));
+    if (auto* files = root.getProperty ("libraryFiles", {}).getArray())
+        for (auto& f : *files) s.libraryFiles.addIfNotAlreadyThere (f.toString());
     s.padPanelMode = juce::jlimit (0, 1, (int) root.getProperty ("padPanelMode", 0));
     if (auto* categories = root.getProperty ("soundCategories", {}).getDynamicObject())
         for (auto& p : categories->getProperties()) s.soundCategories[p.name.toString()] = p.value.toString();
@@ -553,6 +565,9 @@ bool saveSession (const Session& s)
     }
     root->setProperty ("fxPads", pads);
     root->setProperty ("fxVolume", s.fxVolume);
+    juce::Array<juce::var> files;
+    for (auto& f : s.libraryFiles) files.add (f);
+    root->setProperty ("libraryFiles", files);
     root->setProperty ("padPanelMode", s.padPanelMode);
     root->setProperty ("master", s.master);
     root->setProperty ("padVolume", s.padVolume);

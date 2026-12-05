@@ -542,7 +542,10 @@ std::vector<Zone> mapSampleFolder (const juce::File& folder, std::vector<juce::F
 {
     struct Entry { juce::File file; int note; int dynamic; int rr; };
     std::vector<Entry> entries;
-    auto found = folder.findChildFiles (juce::File::findFiles, false);
+    // A single audio file is an instrument of its own.
+    juce::Array<juce::File> found;
+    if (folder.existsAsFile()) found.add (folder);
+    else found = folder.findChildFiles (juce::File::findFiles, false);
     if (found.isEmpty()) found = folder.findChildFiles (juce::File::findFiles, true);
     static const juce::StringArray dynamics { "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff" };
     for (auto& f : found)
@@ -711,7 +714,7 @@ std::unique_ptr<LayerSource> create (const gk::SoundRef& ref, juce::String& erro
     else if (ref.kind == "wav")
     {
         juce::File folder (ref.path);
-        if (! folder.isDirectory()) { error = juce::String::fromUTF8 ("No se encontró la carpeta ") + folder.getFileName(); return nullptr; }
+        if (! folder.isDirectory() && ! folder.existsAsFile()) { error = juce::String::fromUTF8 ("No se encontró ") + folder.getFileName(); return nullptr; }
         zones = mapSampleFolder (folder, files);
         if (zones.empty()) error = juce::String::fromUTF8 ("No se encontraron notas en los nombres de los archivos.");
     }
