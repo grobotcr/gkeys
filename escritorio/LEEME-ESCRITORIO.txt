@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.20
+G-KEYS PARA MAC Y WINDOWS · prueba 0.21
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -134,3 +134,10 @@ NOVEDADES 0.20
 - Biblioteca: "Agregar archivos…" agrega solo los archivos que eliges (puedes
   elegir varios a la vez), no su carpeta. Aparecen como "Archivos agregados".
   Para una carpeta completa sigue estando "+ Agregar carpeta".
+
+NOVEDADES 0.21
+- Efecto nuevo: Rotator (parlante giratorio, tipo Leslie). Perillas:
+  Velocidad (Lenta / Rápida, cambia de forma gradual como un gabinete real),
+  Balance (más graves o más agudos), Distancia (del micrófono) y Mezcla.
+- Controles MIDI: "Rotator: lenta / rápida" cambia la velocidad de todos los
+  Rotator de la canción con un botón o pedal.

@@ -13,7 +13,7 @@ const char* const actionIds[actionCount] = { "master", "layerOne", "layerTwo", "
                                              "muteFive", "muteSix", "muteSeven", "muteEight",
                                              "fxOne", "fxTwo", "fxThree", "fxFour", "fxFive", "fxSix",
                                              "fxSeven", "fxEight", "fxNine", "fxTen", "fxEleven", "fxTwelve",
-                                             "fxVolume", "ignore" };
+                                             "fxVolume", "rotatorSpeed", "ignore" };
 
 int actionFx (const juce::String& id)
 {
@@ -42,6 +42,7 @@ juce::String actionGroup (const juce::String& id)
 {
     if (actionLayer (id) >= 0) return "VOLUMEN DE CADA CANAL";
     if (actionMute (id) >= 0) return "ACTIVAR / APAGAR CANAL";
+    if (id == "rotatorSpeed") return "VOLUMEN Y EFECTOS";
     if (actionFx (id) >= 0 || id == "fxVolume") return "PADS DE EFECTOS";
     if (id == "master" || id == "padVolume" || id == "reverb" || id == "brightness") return "VOLUMEN Y EFECTOS";
     if (id == "ignore") return "IGNORADOS";
@@ -95,6 +96,7 @@ juce::String actionLabel (const juce::String& id)
     if (actionMute (id) >= 0) return "Activar / apagar " + juce::String (stripNames[actionMute (id)]);
     if (actionFx (id) >= 0) return "Efecto " + juce::String (actionFx (id) + 1);
     if (id == "fxVolume")     return "Volumen de los efectos";
+    if (id == "rotatorSpeed") return juce::String::fromUTF8 ("Rotator: lenta / rápida");
     if (id == "panic")        return juce::String::fromUTF8 ("Pánico (cortar todo)");
     if (id == "reverb")       return "Reverb";
     if (id == "brightness")   return "Brillo";
@@ -152,7 +154,7 @@ juce::File dataFolder()
     return dir;
 }
 
-const char* const effectIds[effectTypeCount] = { "none", "tone", "cutoff", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher" };
+const char* const effectIds[effectTypeCount] = { "none", "tone", "cutoff", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher", "rotator" };
 const char* const arpRateNames[4] = { "1/4", "1/8", "1/8 T", "1/16" };
 const char* const midiEffectIds[midiEffectTypeCount] = { "none", "octaveUp", "octaveDown", "easyChord", "arpeggiator" };
 
@@ -170,6 +172,7 @@ juce::String effectLabel (int type)
         case fxSpace: return "Reverb Espacial";
         case fxShimmer: return "Shimmer";
         case fxBitcrusher: return "Bitcrusher";
+        case fxRotator: return "Rotator";
         default: return juce::String::fromUTF8 ("Vacío");
     }
 }
@@ -205,6 +208,7 @@ EffectSlot effectDefaults (int type)
         case fxSpace: s.mix = 0.45; break;
         case fxShimmer: s.mix = 0.4; break;
         case fxBitcrusher: s.mix = 0.5; break;
+        case fxRotator: s.mix = 1.0; s.a = 0.0; s.b = 0.5; s.c = 0.2; break;
         default: s.mix = 0.0; break;
     }
     return s;
@@ -221,6 +225,8 @@ std::vector<EffectParam> effectParams (int type)
         case fxEq: return { { P::a, "Graves", P::decibels }, { P::b, "Medios", P::decibels }, { P::c, "Agudos", P::decibels } };
         case fxCompressor: return { { P::a, "Intensidad", P::percent }, { P::mix, "Cantidad", P::percent } };
         case fxDelay: return { { P::mix, "Volumen", P::percent }, { P::a, "Tiempo", P::division }, { P::b, "Repeticiones", P::percent } };
+        case fxRotator: return { { P::a, "Velocidad", P::speed }, { P::b, "Balance", P::balance },
+                                 { P::c, "Distancia", P::percent }, { P::mix, "Mezcla", P::percent } };
         default: return { { P::mix, "Mezcla", P::percent } };
     }
 }
@@ -269,6 +275,12 @@ juce::String effectValueText (const EffectParam& p, double v)
         {
             const double db = (v - 0.5) * 24.0;
             return std::abs (db) < 0.25 ? juce::String ("0 dB") : (db > 0 ? "+" : "") + juce::String (db, 1) + " dB";
+        }
+        case EffectParam::speed: return v < 0.5 ? juce::String ("Lenta") : juce::String::fromUTF8 ("Rápida");
+        case EffectParam::balance:
+        {
+            const int pct = juce::roundToInt (v * 100.0);
+            return pct == 50 ? juce::String ("Centro") : v < 0.5 ? "Graves " + juce::String (100 - pct) : "Agudos " + juce::String (pct);
         }
         case EffectParam::hertz:
         {

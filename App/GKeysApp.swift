@@ -545,6 +545,19 @@ final class PerformanceModel: ObservableObject {
         case .transposeDown: shiftTranspose(-1)
         case .transposeUp: shiftTranspose(1)
         case .panic: panic()
+        case .rotatorSpeed:
+            // Every Rotator in the song switches between slow and fast together.
+            guard var song = current else { return }
+            let fast = song.layers.contains { $0.fx.contains { $0.type == .rotator && $0.value(.a) >= 0.5 } }
+            for index in song.layers.indices {
+                var layer = song.layers[index]
+                var slots = layer.fx
+                guard slots.contains(where: { $0.type == .rotator }) else { continue }
+                for s in slots.indices where slots[s].type == .rotator { slots[s].a = fast ? 0 : 1 }
+                layer.effects = slots
+                song.setLayer(layer, at: index)
+            }
+            update(song)
         default:
             if let index = action.fxIndex { triggerFx(index); return }
             if let index = action.muteIndex, var song = current {

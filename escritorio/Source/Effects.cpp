@@ -77,6 +77,9 @@ void ChannelEffects::reset (Slot& s, int type)
     for (auto& f : s.shelves) f.reset();
     s.lastA = s.lastB = s.lastC = -1.0;
     s.envelope = 0.0f;
+    s.crossover = 0.0f;
+    s.hornSpeed = 0.8;
+    s.drumSpeed = 0.7;
     juce::Reverb::Parameters p;
     p.dryLevel = 0.0f;
     p.width = 1.0f;
@@ -139,6 +142,7 @@ void ChannelEffects::run (Slot& s, const gk::EffectSlot& p, int type, float* l, 
     {
         case gk::fxTone: tone (s, p, l, r, n, mix); break;
         case gk::fxCutoff: cutoff (s, p, l, r, n, mix); break;
+        case gk::fxRotator: rotator (s, p, l, r, n, mix); break;
         case gk::fxEq: equalize (s, p, l, r, n, mix); break;
         case gk::fxCompressor: compress (s, p, l, r, n, mix); break;
         case gk::fxChorus: chorus (s, l, r, n, mix); break;
@@ -289,6 +293,54 @@ void ChannelEffects::cutoff (Slot& s, const gk::EffectSlot& p, float* l, float* 
     // Resonance raises the level around the cutoff; keep the overall level steady.
     const float trim = 1.0f / (1.0f + (float) juce::jlimit (0.0, 1.0, p.b) * 1.2f);
     for (int i = 0; i < n; ++i) { wetL[(size_t) i] *= trim; wetR[(size_t) i] *= trim; }
+    blend (wetL.data(), wetR.data(), l, r, n, mix);
+}
+
+void ChannelEffects::rotator (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
+{
+    // A rotary speaker: the sound is split at 800 Hz into a horn (highs) and a drum
+    // (lows) that spin at their own speeds. Each one moves the pitch slightly (Doppler),
+    // the level (closer and farther) and the side it is heard from. "Rápida" speeds both
+    // up gradually, as a real cabinet does: the horn in about a second, the drum slower.
+    const bool fast = p.a >= 0.5;
+    const double hornTarget = fast ? 6.7 : 0.8, drumTarget = fast ? 5.9 : 0.7;
+    const double hornRate = 1.0 - std::exp (-1.0 / (rate * 0.6));
+    const double drumRate = 1.0 - std::exp (-1.0 / (rate * 2.2));
+    const float balance = (float) juce::jlimit (0.0, 1.0, p.b);
+    const float hornGain = juce::jmin (1.0f, 2.0f * balance), drumGain = juce::jmin (1.0f, 2.0f * (1.0f - balance));
+    const float distance = (float) juce::jlimit (0.0, 1.0, p.c);
+    const float hornDepth = (float) rate * 0.0009f * (1.0f - 0.6f * distance);   // samples
+    const float drumDepth = (float) rate * 0.0004f * (1.0f - 0.6f * distance);
+    const float hornAm = 0.45f * (1.0f - 0.7f * distance), drumAm = 0.25f * (1.0f - 0.7f * distance);
+    const float base = (float) rate * 0.003f;
+    const float split = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 800.0f / (float) rate);
+    const double twoPi = juce::MathConstants<double>::twoPi;
+    for (int i = 0; i < n; ++i)
+    {
+        s.hornSpeed += (hornTarget - s.hornSpeed) * hornRate;
+        s.drumSpeed += (drumTarget - s.drumSpeed) * drumRate;
+        s.hornPhase += twoPi * s.hornSpeed / rate;
+        s.drumPhase += twoPi * s.drumSpeed / rate;
+        if (s.hornPhase > twoPi) s.hornPhase -= twoPi;
+        if (s.drumPhase > twoPi) s.drumPhase -= twoPi;
+
+        const float mono = 0.5f * (l[i] + r[i]);
+        s.crossover += split * (mono - s.crossover);
+        const float low = s.crossover, high = mono - low;
+        s.pitch.push (high, low);
+
+        const float hs = (float) std::sin (s.hornPhase), hc = (float) std::cos (s.hornPhase);
+        const float ds = (float) std::sin (s.drumPhase), dc = (float) std::cos (s.drumPhase);
+        // Two microphones, left and right, a quarter turn apart.
+        const float hornL = s.pitch.readL (base + hornDepth * (1.0f + hs)) * (1.0f - hornAm * (0.5f + 0.5f * hc));
+        const float hornR = s.pitch.readL (base + hornDepth * (1.0f - hs)) * (1.0f - hornAm * (0.5f - 0.5f * hc));
+        const float drumL = s.pitch.readR (base + drumDepth * (1.0f + ds)) * (1.0f - drumAm * (0.5f + 0.5f * dc));
+        const float drumR = s.pitch.readR (base + drumDepth * (1.0f - ds)) * (1.0f - drumAm * (0.5f - 0.5f * dc));
+
+        const float room = 0.3f * distance;
+        wetL[(size_t) i] = (hornL * hornGain + drumL * drumGain) * (1.0f - room) + mono * room;
+        wetR[(size_t) i] = (hornR * hornGain + drumR * drumGain) * (1.0f - room) + mono * room;
+    }
     blend (wetL.data(), wetR.data(), l, r, n, mix);
 }
 

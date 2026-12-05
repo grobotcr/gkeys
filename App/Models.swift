@@ -47,7 +47,7 @@ struct Layer: Codable, Equatable {
 }
 
 enum EffectType: String, Codable, CaseIterable, Identifiable {
-    case none, tone, cutoff, eq, compressor, chorus, delay, hall, space, shimmer, bitcrusher
+    case none, tone, cutoff, eq, compressor, chorus, delay, hall, space, shimmer, bitcrusher, rotator
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -62,6 +62,7 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
         case .space: "Reverb Espacial"
         case .shimmer: "Shimmer"
         case .bitcrusher: "Bitcrusher"
+        case .rotator: "Rotator"
         }
     }
     /// Fits a channel strip next to the knob.
@@ -77,7 +78,7 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
     }
     var defaultMix: Double { EffectSlot.defaults(self).mix }
     /// Effects that change the sound itself (in series) rather than adding to it.
-    var isSerial: Bool { self == .tone || self == .cutoff || self == .eq || self == .compressor }
+    var isSerial: Bool { self == .tone || self == .cutoff || self == .eq || self == .compressor || self == .rotator }
     /// The knobs this effect has; the first one is the knob on the channel strip.
     var parameters: [EffectParameter] {
         switch self {
@@ -87,6 +88,8 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
         case .eq: [.init(.a, "Graves", .decibels), .init(.b, "Medios", .decibels), .init(.c, "Agudos", .decibels)]
         case .compressor: [.init(.a, "Intensidad", .percent), .init(.mix, "Cantidad", .percent)]
         case .delay: [.init(.mix, "Volumen", .percent), .init(.a, "Tiempo", .division), .init(.b, "Repeticiones", .percent)]
+        case .rotator: [.init(.a, "Velocidad", .speed), .init(.b, "Balance", .balance),
+                        .init(.c, "Distancia", .percent), .init(.mix, "Mezcla", .percent)]
         default: [.init(.mix, "Mezcla", .percent)]
         }
     }
@@ -94,7 +97,7 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
 
 struct EffectParameter: Identifiable {
     enum Field { case mix, a, b, c }
-    enum Format { case percent, decibels, tone, division, hertz }
+    enum Format { case percent, decibels, tone, division, hertz, speed, balance }
     let field: Field
     let name: String
     let format: Format
@@ -111,6 +114,10 @@ struct EffectParameter: Identifiable {
             let amount = Int((abs(value - 0.5) * 200).rounded())
             return amount == 0 ? "Neutro" : value < 0.5 ? "Oscuro \(amount)" : "Brillante \(amount)"
         case .division: return EffectSlot.divisionNames[EffectSlot.divisionIndex(value)]
+        case .speed: return value < 0.5 ? "Lenta" : "Rápida"
+        case .balance:
+            let pct = Int((value * 100).rounded())
+            return pct == 50 ? "Centro" : value < 0.5 ? "Graves \(100 - pct)" : "Agudos \(pct)"
         case .hertz:
             let hz = EffectSlot.cutoffHz(value)
             return hz >= 1000 ? String(format: hz >= 10_000 ? "%.0f kHz" : "%.1f kHz", hz / 1000) : "\(Int(hz.rounded())) Hz"
@@ -149,6 +156,7 @@ struct EffectSlot: Codable, Equatable {
         case .space: EffectSlot(type: type, mix: 0.45)
         case .shimmer: EffectSlot(type: type, mix: 0.4)
         case .bitcrusher: EffectSlot(type: type, mix: 0.5)
+        case .rotator: EffectSlot(type: type, mix: 1, a: 0, b: 0.5, c: 0.2)
         }
     }
 
@@ -258,6 +266,7 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
     case muteOne, muteTwo, muteThree, muteFour, muteFive, muteSix, muteSeven, muteEight
     case fxOne, fxTwo, fxThree, fxFour, fxFive, fxSix, fxSeven, fxEight, fxNine, fxTen, fxEleven, fxTwelve
     case fxVolume
+    case rotatorSpeed
     case ignore
     var id: String { rawValue }
     var layerIndex: Int? {
@@ -300,7 +309,7 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
         if fxIndex != nil { return "Pads de efectos" }
         switch self {
         case .fxVolume: return "Pads de efectos"
-        case .master, .padVolume, .reverb, .brightness: return "Volumen y efectos"
+        case .master, .padVolume, .reverb, .brightness, .rotatorSpeed: return "Volumen y efectos"
         case .ignore: return "Ignorados"
         default: return "Botones"
         }
@@ -311,6 +320,7 @@ enum MIDIAction: String, Codable, Hashable, CaseIterable, Identifiable {
         if let i = fxIndex { return "Efecto \(i + 1)" }
         switch self {
         case .fxVolume: return "Volumen de los efectos"
+        case .rotatorSpeed: return "Rotator: lenta / rápida"
         case .master: return "Volumen general"
         case .padVolume: return "Volumen del pad de tonalidad"
         case .reverb: return "Reverb"

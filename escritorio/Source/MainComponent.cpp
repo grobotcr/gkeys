@@ -709,7 +709,7 @@ void MainComponent::showEffectMenu (int layer, int slot, juce::Rectangle<int> sc
     auto menu = std::make_unique<Menu>();
     menu->title = (midi ? juce::String ("EFECTO MIDI") : "AUDIO 0" + juce::String (slot)) + juce::String::fromUTF8 (" · ") + gk::stripNames[layer];
     juce::Component::SafePointer<MainComponent> safe (this);
-    const int width = midi ? 300 : 380;
+    const int width = midi ? 300 : juce::jmax (380, (int) gk::effectParams (selected).size() * 96 + 24);
     int y = 36;
     auto dismiss = [] (juce::Component* c) { if (auto* box = c->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss(); };
 
@@ -877,6 +877,22 @@ void MainComponent::handleEvent (const gk::MidiEventInfo& e)
     else if (action == "transposeUp") shiftTranspose (1);
     else if (action == "panic") { padKey = -1; engine.panic(); refresh(); }
     else if (const int pad = gk::actionFx (action); pad >= 0) tapFx (pad);
+    else if (action == "rotatorSpeed")
+    {
+        // Every Rotator in the song switches between slow and fast together.
+        if (auto* song = current())
+        {
+            auto copy = *song;
+            bool fast = false;
+            for (auto& layer : copy.layers)
+                for (auto& fx : layer.effects)
+                    if (fx.type == gk::fxRotator) fast = fast || fx.a >= 0.5;
+            for (auto& layer : copy.layers)
+                for (auto& fx : layer.effects)
+                    if (fx.type == gk::fxRotator) fx.a = fast ? 0.0 : 1.0;
+            update (copy, false);
+        }
+    }
     else if (const int layer = gk::actionMute (action); layer >= 0)
     {
         if (auto* song = current())

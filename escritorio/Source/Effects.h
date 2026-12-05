@@ -49,6 +49,9 @@ private:
         std::array<juce::IIRFilter, 2> shelves;   // tone: brighter
         double lastA = -1.0, lastB = -1.0, lastC = -1.0;
         float envelope = 0.0f;
+        // Rotator (rotary speaker): horn and drum phases and speeds.
+        double hornPhase = 0.0, drumPhase = 0.0, hornSpeed = 0.8, drumSpeed = 0.7;
+        float crossover = 0.0f;
     };
     void reset (Slot&, int type);
     void chorus (Slot&, float* l, float* r, int n, float mix);
@@ -69,6 +72,7 @@ private:
     void run (Slot&, const gk::EffectSlot& params, int type, float* l, float* r, int n, float mix, int bpm);
     void tone (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void cutoff (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void rotator (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void equalize (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void compress (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
     void blend (const float* wl, const float* wr, float* l, float* r, int n, float mix);

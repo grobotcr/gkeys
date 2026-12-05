@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.20
+G-KEYS PARA TABLET ANDROID · prueba 0.21
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -118,3 +118,10 @@ NOVEDADES 0.19
 NOVEDADES 0.20
 - Efecto nuevo: Cutoff (filtro con resonancia). Perillas: Cutoff (de 80 Hz a
   20 kHz) y Resonancia.
+
+NOVEDADES 0.21
+- Efecto nuevo: Rotator (parlante giratorio, tipo Leslie). Perillas:
+  Velocidad (Lenta / Rápida, cambia de forma gradual como un gabinete real),
+  Balance (más graves o más agudos), Distancia (del micrófono) y Mezcla.
+- Controles MIDI: "Rotator: lenta / rápida" cambia la velocidad de todos los
+  Rotator de la canción con un botón o pedal.

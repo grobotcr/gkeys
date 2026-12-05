@@ -51,7 +51,7 @@ final class EffectUnit {
             distortion.loadFactoryPreset(.multiDecimated2)
             distortion.wetDryMix = 100
             chains.append([distortion])
-        case .none, .tone, .cutoff, .eq, .compressor:
+        case .none, .tone, .cutoff, .eq, .compressor, .rotator:
             break // the series effects live in the channel's fixed stage
         }
         nodes = chains.flatMap { $0 }
@@ -180,6 +180,11 @@ final class EffectChain {
     private let compWet = AVAudioMixerNode()
     private let compDry = AVAudioMixerNode()
     private let compSum = AVAudioMixerNode()
+    private let rotator: AVAudioUnitEffect = {
+        RotatorAudioUnit.register()
+        return AVAudioUnitEffect(audioComponentDescription: RotatorAudioUnit.description)
+    }()
+    private var rotatorDSP: RotatorDSP? { (rotator.auAudioUnit as? RotatorAudioUnit)?.dsp }
 
     init(sampler: AVAudioUnitSampler, destination: AVAudioMixerNode, engine: AVAudioEngine) {
         self.sampler = sampler
@@ -187,7 +192,7 @@ final class EffectChain {
         let split = AVAudioMixerNode()
         engine.attach(split)
         for slot in slots { slot.attach(to: engine) }
-        for node in [eq, compSplit, compressor, compWet, compDry, compSum] as [AVAudioNode] { engine.attach(node) }
+        for node in [eq, compSplit, compressor, compWet, compDry, compSum, rotator] as [AVAudioNode] { engine.attach(node) }
         configureEQ()
         compWet.outputVolume = 0
         compDry.outputVolume = 1
@@ -199,7 +204,8 @@ final class EffectChain {
         engine.connect(compressor, to: compWet, format: format)
         engine.connect(compWet, to: compSum, fromBus: 0, toBus: 0, format: format)
         engine.connect(compDry, to: compSum, fromBus: 0, toBus: 1, format: format)
-        engine.connect(compSum, to: split, format: format)
+        engine.connect(compSum, to: rotator, format: format)
+        engine.connect(rotator, to: split, format: format)
         var points = [AVAudioConnectionPoint(node: destination, bus: destination.nextAvailableInputBus)]
         points += slots.map { AVAudioConnectionPoint(node: $0.input, bus: 0) }
         engine.connect(split, to: points, fromBus: 0, format: format)
@@ -221,6 +227,16 @@ final class EffectChain {
             band.bypass = false
         } else {
             eq.bands[5].bypass = true
+        }
+        if let dsp = rotatorDSP {
+            if let rot = active.first(where: { $0.type == .rotator }) {
+                dsp.fast = rot.value(.a) >= 0.5
+                dsp.balance = Float(rot.value(.b))
+                dsp.distance = Float(rot.value(.c))
+                dsp.mix = Float(rot.mix)
+            } else {
+                dsp.mix = 0
+            }
         }
         let eqSlot = active.first { $0.type == .eq }
         let gains = [eqSlot?.value(.a), eqSlot?.value(.b), eqSlot?.value(.c)].map { Float((($0 ?? 0.5) - 0.5) * 24) }

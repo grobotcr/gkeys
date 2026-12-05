@@ -26,7 +26,7 @@ juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
 /// Audio effects, in the same order and with the same ids as the iPad app.
-enum EffectType { fxNone = 0, fxTone, fxCutoff, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
+enum EffectType { fxNone = 0, fxTone, fxCutoff, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, fxRotator, effectTypeCount };
 extern const char* const effectIds[effectTypeCount];
 juce::String effectLabel (int type);
 juce::String effectShortLabel (int type); // fits a channel strip
@@ -50,13 +50,13 @@ struct EffectSlot
 /// A starting point for each effect.
 EffectSlot effectDefaults (int type);
 /// Effects that change the sound itself (in series) rather than adding to it.
-inline bool effectIsSerial (int type) { return type == fxTone || type == fxCutoff || type == fxEq || type == fxCompressor; }
+inline bool effectIsSerial (int type) { return type == fxTone || type == fxCutoff || type == fxEq || type == fxCompressor || type == fxRotator; }
 
 /// The knobs of an effect; the first one is the knob on the channel strip.
 struct EffectParam
 {
     enum Field { mix, a, b, c };
-    enum Format { percent, decibels, tone, division, hertz };
+    enum Format { percent, decibels, tone, division, hertz, speed, balance };
     Field field;
     juce::String name;
     Format format;
@@ -120,7 +120,7 @@ juce::String noteName (int pitchClass);
 juce::String midiName (int note);
 
 // MIDI actions, same set as the iPad app.
-constexpr int actionCount = 42;
+constexpr int actionCount = 43;
 extern const char* const actionIds[actionCount];
 juce::String actionLabel (const juce::String& id);
 juce::String actionGroup (const juce::String& id); // section shown in the MIDI panel
