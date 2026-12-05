@@ -419,11 +419,6 @@ final class PerformanceModel: ObservableObject {
         if session.drumSound?.file == file { session.drumSound = nil; rig.setDrumSound(nil) }
         applyDefaultSounds()
         save()
-        applyWholeSession()
-    }
-
-    /// Sends the whole session to the audio engine (at start and after an import).
-    private func applyWholeSession() {
         if let current { rig.select(current) }
         rig.setPadSound(session.padSound)
         pushShifts()
