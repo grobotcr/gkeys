@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT name="G-KEYS" projectType="guiapp" bundleIdentifier="app.gkeys.android"
-              version="0.16.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
+              version="0.17.0" companyName="G-KEYS" id="GkAnd1" useAppConfig="0"
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" cppLanguageStandard="17"
               defines="JUCE_MODAL_LOOPS_PERMITTED=0">
   <MAINGROUP id="GkMain" name="G-KEYS">
@@ -39,7 +39,7 @@
   </MAINGROUP>
   <JUCEOPTIONS JUCE_WEB_BROWSER="0" JUCE_USE_CURL="0" JUCE_USE_ANDROID_OBOE="1"/>
   <EXPORTFORMATS>
-    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="16"
+    <ANDROIDSTUDIO targetFolder="Builds/Android" androidMinimumSDK="26" androidVersionCode="17"
                    androidScreenOrientation="landscape" androidReadMediaAudioPermission="1"
                    androidOtherPermissions="android.permission.MANAGE_EXTERNAL_STORAGE"
                    smallIcon="GkIcon" bigIcon="GkIcon" androidKeyStore="${user.home}/.android/gkeys-android.keystore"

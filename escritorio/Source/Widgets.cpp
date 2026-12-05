@@ -210,10 +210,12 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
         const auto& e = layer.effects[(size_t) slot - 1];
         empty = e.type == gk::fxNone;
         on = e.on;
-        caption = "Audio 0" + juce::String (slot);
-        name = gk::effectLabel (e.type);
+        caption = (e.type == gk::fxHall || e.type == gk::fxSpace) ? juce::String ("Reverb")
+                                                                   : "FX " + juce::String (slot);
+        name = gk::effectShortLabel (e.type);
     }
     const bool lit = on && ! empty;
+    const bool hasKnob = slot > 0 && ! empty;
     auto r = area.toFloat();
     juce::Path shape;
     shape.addRoundedRectangle (r, 5.0f);
@@ -221,10 +223,37 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
     g.reduceClipRegion (shape);
     g.setColour (GK::raised);
     g.fillRect (r);
-    auto power = r.removeFromLeft (30.0f);
+    auto power = r.removeFromLeft (24.0f);
     g.setColour (lit ? GK::strips[index] : GK::well);
     g.fillRect (power);
     g.restoreState();
+    if (hasKnob)
+    {
+        // Rotary knob, three quarters of a turn, like a hardware mixer.
+        const double amount = juce::jlimit (0.0, 1.0, layer.effects[(size_t) slot - 1].mix);
+        auto knob = knobArea (slot).toFloat();
+        r.removeFromRight (knob.getWidth());
+        const auto centre = knob.getCentre();
+        const float radius = juce::jmin (knob.getWidth(), knob.getHeight()) * 0.5f - 4.0f;
+        const float startAngle = juce::MathConstants<float>::pi * 1.25f;
+        const float endAngle = juce::MathConstants<float>::pi * 2.75f;
+        const float valueAngle = startAngle + (endAngle - startAngle) * (float) amount;
+        juce::Path track, fill;
+        track.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
+        fill.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, valueAngle, true);
+        juce::PathStrokeType stroke (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        g.setColour (juce::Colour (0xff343434));
+        g.strokePath (track, stroke);
+        g.setColour (lit ? GK::strips[index] : GK::muted);
+        g.strokePath (fill, stroke);
+        g.setColour (juce::Colour (0xff1f1f1f));
+        g.fillEllipse (centre.x - radius + 4.0f, centre.y - radius + 4.0f, (radius - 4.0f) * 2.0f, (radius - 4.0f) * 2.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
+        const auto tip = centre.getPointOnCircumference (radius - 3.0f, valueAngle);
+        const auto inner = centre.getPointOnCircumference (radius * 0.25f, valueAngle);
+        g.drawLine (juce::Line<float> (inner, tip), 1.8f);
+        if (turningSlot == slot) caption = juce::String (juce::roundToInt (amount * 100.0)) + "%";
+    }
     // Power symbol.
     const auto c = power.getCentre();
     juce::Path symbol;
@@ -233,19 +262,69 @@ void ChannelStrip::paintEffect (juce::Graphics& g, int slot)
     symbol.lineTo (c.x, c.y);
     g.setColour (lit ? juce::Colour (0xff121212) : GK::muted);
     g.strokePath (symbol, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    auto text = r.reduced (6.0f, 3.0f);
-    g.setColour (GK::muted);
+    auto text = r.reduced (5.0f, 3.0f);
+    g.setColour (turningSlot == slot ? GK::strips[index] : GK::muted);
     g.setFont (GK::font (9.5f));
     g.drawText (caption, text.removeFromTop (12.0f), juce::Justification::centredLeft, true);
     g.setColour (empty ? GK::muted : GK::text);
     g.setFont (GK::font (12.5f, true));
-    g.drawFittedText (name, text.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+    g.drawFittedText (name, text.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
     g.setColour (juce::Colours::black.withAlpha (0.5f));
     g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 5.0f, 1.0f);
 }
 
+juce::Rectangle<int> ChannelStrip::knobArea (int slot) const
+{
+    return effectAreas[(size_t) slot].withTrimmedLeft (effectAreas[(size_t) slot].getWidth() - 30);
+}
+
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
+{
+    turningSlot = -1;
+    turned = false;
+    for (int slot = 1; slot < 4; ++slot)
+        if (layer.effects[(size_t) slot - 1].type != gk::fxNone && knobArea (slot).contains (e.getPosition()))
+        {
+            turningSlot = slot;
+            turnStart = layer.effects[(size_t) slot - 1].mix;
+            repaint();
+        }
+}
+
+void ChannelStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (turningSlot < 0) return;
+    turned = true;
+    const double value = juce::jlimit (0.0, 1.0, turnStart - e.getDistanceFromDragStartY() / 160.0);
+    const double rounded = std::round (value * 100.0) / 100.0;
+    if (std::abs (rounded - layer.effects[(size_t) turningSlot - 1].mix) < 0.005) return;
+    layer.effects[(size_t) turningSlot - 1].mix = rounded;
+    repaint();
+    if (onEffectAmount) onEffectAmount (turningSlot, rounded);
+}
+
+void ChannelStrip::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    for (int slot = 1; slot < 4; ++slot)
+    {
+        const auto type = layer.effects[(size_t) slot - 1].type;
+        if (type != gk::fxNone && knobArea (slot).contains (e.getPosition()))
+        {
+            layer.effects[(size_t) slot - 1].mix = gk::effectDefaultMix (type);
+            repaint();
+            if (onEffectAmount) onEffectAmount (slot, gk::effectDefaultMix (type));
+        }
+    }
+}
+
 void ChannelStrip::mouseUp (const juce::MouseEvent& e)
 {
+    if (turningSlot >= 0)
+    {
+        turningSlot = -1;
+        repaint();
+        return; // the knob does not open the menu
+    }
     if (headerArea.contains (e.getPosition()))
     {
         if (onEdit) onEdit();
@@ -262,7 +341,7 @@ void ChannelStrip::mouseUp (const juce::MouseEvent& e)
             if (! area.contains (e.getPosition())) continue;
             const bool empty = slot == 0 ? layer.midiEffect.type == gk::midiNone
                                          : layer.effects[(size_t) slot - 1].type == gk::fxNone;
-            if (e.x < area.getX() + 30 && ! empty)
+            if (e.x < area.getX() + 24 && ! empty)
             {
                 if (onToggleEffect) onToggleEffect (slot);
             }

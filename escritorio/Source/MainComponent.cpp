@@ -155,6 +155,10 @@ MainComponent::MainComponent()
             });
         };
         s->onOpenEffect = [this, i] (int slot, juce::Rectangle<int> area) { showEffectMenu (i, slot, area); };
+        s->onEffectAmount = [this, i] (int slot, double amount)
+        {
+            editLayer (i, [slot, amount] (gk::Layer& l) { l.effects[(size_t) slot - 1].mix = amount; });
+        };
         s->onToggle = [this, i]
         {
             if (auto* song = current())

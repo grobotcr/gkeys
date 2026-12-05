@@ -38,8 +38,6 @@ final class AudioRig {
     private var song: Song?
     private var droneKey: Int?
     private var noteShift = [Int](repeating: 0, count: 128)
-    private var fading = false
-    private var pendingSong: Song?
     private var masterVolume = 0.8
     private var padLevel = 0.18
     private var noteCount = 0
@@ -93,7 +91,7 @@ final class AudioRig {
                     engine.attach(sampler)
                     engine.connect(sampler, to: mixers[i], format: nil)
                 }
-                chains.append(banks[i].map { EffectChain(sampler: $0, destination: mixers[i]) })
+                chains.append(banks[i].map { EffectChain(sampler: $0, destination: mixers[i], engine: engine) })
                 engine.connect(mixers[i], to: instrumentMix, format: nil)
                 mixers[i].outputVolume = 0
             }
@@ -194,7 +192,6 @@ final class AudioRig {
     }
 
     private func load(_ newSong: Song) {
-        guard !fading else { pendingSong = newSong; return }
         let next = 1 - currentBank
         let layers = newSong.layers
         do {
@@ -208,35 +205,12 @@ final class AudioRig {
         }
         applyEffects(bank: next, song: newSong)
         stopMidiEffects()
-        let old = currentBank
-        let hadSong = song != nil
         song = newSong
         currentBank = next
-        if !hadSong {
-            mixers[next].outputVolume = 1
-            return
-        }
-        fading = true
-        let steps = 20
-        for n in 1...steps {
-            queue.asyncAfter(deadline: .now() + Double(n) * 0.025) { [weak self] in
-                guard let self else { return }
-                self.mixers[next].outputVolume = Float(n) / Float(steps)
-                self.mixers[old].outputVolume = 1 - Float(n) / Float(steps)
-                if n == steps {
-                    for sampler in self.banks[old] {
-                        for channel in UInt8(0)...UInt8(15) {
-                            sampler.sendController(123, withValue: 0, onChannel: channel)
-                        }
-                    }
-                    self.fading = false
-                    if let pending = self.pendingSong {
-                        self.pendingSong = nil
-                        self.load(pending)
-                    }
-                }
-            }
-        }
+        // No crossfade: keys still held on the previous song keep sounding (with its
+        // effects) until they are released, and their tails ring out naturally.
+        // New notes go to the new song. Note-offs and the pedal reach both banks.
+        mixers[next].outputVolume = 1
     }
 
     func setMaster(_ value: Double) {
@@ -362,7 +336,7 @@ final class AudioRig {
     private func applyEffects(bank: Int, song: Song) {
         guard chains.count == 2 else { return }
         for (i, layer) in song.layers.enumerated() {
-            chains[bank][i].apply(layer.fx, bpm: song.bpm, engine: engine)
+            chains[bank][i].apply(layer.fx, bpm: song.bpm, engine: engine, queue: queue)
         }
     }
 

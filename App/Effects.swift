@@ -1,33 +1,16 @@
 import AVFoundation
 
-/// One effect in a channel's chain. Every effect except the bitcrusher is mixed in
-/// parallel: the dry sound always passes through and the effect is added on top.
+/// The wet part of one effect: one or more chains that go from the slot's input to
+/// its output. The dry sound never passes through here, so changing an effect never
+/// interrupts what is playing.
 final class EffectUnit {
     let type: EffectType
     private(set) var nodes: [AVAudioNode] = []
-    let input: AVAudioNode
-    let output: AVAudioNode
-    private var wetGain: AVAudioMixerNode?
+    private(set) var chains: [[AVAudioNode]] = []
     private var delays: [AVAudioUnitDelay] = []
-    private var crusher: AVAudioUnitDistortion?
 
-    /// Builds and wires the effect. The caller connects input and output.
     init(_ type: EffectType, engine: AVAudioEngine, format: AVAudioFormat) {
         self.type = type
-        if type == .bitcrusher {
-            let distortion = AVAudioUnitDistortion()
-            distortion.loadFactoryPreset(.multiDecimated2)
-            crusher = distortion
-            nodes = [distortion]
-            input = distortion
-            output = distortion
-            engine.attach(distortion)
-            return
-        }
-        let split = AVAudioMixerNode()
-        let sum = AVAudioMixerNode()
-        let wet = AVAudioMixerNode()
-        var chains: [[AVAudioNode]] = []
         switch type {
         case .chorus:
             for (cents, seconds) in [(9.0, 0.017), (-9.0, 0.024)] {
@@ -63,31 +46,22 @@ final class EffectUnit {
             air.wetDryMix = 100
             chains.append([room])
             chains.append([octave, air])
-        case .none, .bitcrusher:
+        case .bitcrusher:
+            let distortion = AVAudioUnitDistortion()
+            distortion.loadFactoryPreset(.multiDecimated2)
+            distortion.wetDryMix = 100
+            chains.append([distortion])
+        case .none:
             break
         }
-        nodes = [split, sum, wet] + chains.flatMap { $0 }
+        nodes = chains.flatMap { $0 }
         for node in nodes { engine.attach(node) }
-        var points = [AVAudioConnectionPoint(node: sum, bus: 0)]
-        for (index, chain) in chains.enumerated() {
-            points.append(AVAudioConnectionPoint(node: chain[0], bus: 0))
+        for chain in chains {
             for pair in zip(chain, chain.dropFirst()) { engine.connect(pair.0, to: pair.1, format: format) }
-            engine.connect(chain[chain.count - 1], to: wet, fromBus: 0, toBus: AVAudioNodeBus(index), format: format)
         }
-        engine.connect(split, to: points, fromBus: 0, format: format)
-        engine.connect(wet, to: sum, fromBus: 0, toBus: 1, format: format)
-        wetGain = wet
-        input = split
-        output = sum
     }
 
-    func apply(_ slot: EffectSlot, bpm: Int) {
-        let mix = Float(max(0, min(1, slot.mix)))
-        if let crusher {
-            crusher.wetDryMix = mix * 100
-            crusher.bypass = !slot.isOn
-        }
-        wetGain?.outputVolume = slot.isOn ? mix : 0
+    func setTempo(_ bpm: Int) {
         // A dotted eighth, the usual worship delay, at the song's tempo.
         let dotted = 60.0 / Double(max(40, min(220, bpm))) * 0.75
         for delay in delays { delay.delayTime = min(2, dotted) }
@@ -99,35 +73,119 @@ final class EffectUnit {
     }
 }
 
-/// The effects of one channel in one bank: sampler → effects → bank mixer.
+/// One effect slot: input mixer → effect → output mixer. The output level is the
+/// slot's mix; changing the effect fades the slot out, swaps it and fades it back in.
+final class EffectSlotNodes {
+    let input = AVAudioMixerNode()
+    let output = AVAudioMixerNode()
+    private(set) var unit: EffectUnit?
+    private var type: EffectType = .none
+    private var target: Float = 0
+    private var fade: DispatchSourceTimer?
+    private var swapping = false
+    private var pending: (EffectType, Float, Int)?
+
+    func attach(to engine: AVAudioEngine) {
+        engine.attach(input)
+        engine.attach(output)
+        output.outputVolume = 0
+    }
+
+    func apply(_ slot: EffectSlot, bpm: Int, engine: AVAudioEngine, format: AVAudioFormat, queue: DispatchQueue) {
+        let wanted = slot.isOn ? slot.type : .none
+        let level = wanted == .none ? 0 : Float(max(0, min(1, slot.mix)))
+        if swapping { pending = (wanted, level, bpm); return }
+        if wanted == type {
+            unit?.setTempo(bpm)
+            if level != target { target = level; ramp(to: level, seconds: 0.08, queue: queue, then: nil) }
+            return
+        }
+        // Fade out what is there (its tail keeps ringing meanwhile), then swap.
+        swapping = true
+        ramp(to: 0, seconds: type == .none ? 0 : 0.35, queue: queue) { [weak self] in
+            guard let self else { return }
+            self.rebuild(wanted, engine: engine, format: format)
+            self.unit?.setTempo(bpm)
+            self.target = level
+            self.swapping = false
+            self.ramp(to: level, seconds: 0.25, queue: queue, then: nil)
+            if let next = self.pending {
+                self.pending = nil
+                let slot = EffectSlot(type: next.0, isOn: next.0 != .none, mix: Double(next.1))
+                self.apply(slot, bpm: next.2, engine: engine, format: format, queue: queue)
+            }
+        }
+    }
+
+    private func rebuild(_ wanted: EffectType, engine: AVAudioEngine, format: AVAudioFormat) {
+        engine.disconnectNodeOutput(input)
+        unit?.remove(from: engine)
+        unit = nil
+        type = wanted
+        guard wanted != .none else { return }
+        let built = EffectUnit(wanted, engine: engine, format: format)
+        unit = built
+        let starts = built.chains.map { AVAudioConnectionPoint(node: $0[0], bus: 0) }
+        engine.connect(input, to: starts, fromBus: 0, format: format)
+        for (index, chain) in built.chains.enumerated() {
+            engine.connect(chain[chain.count - 1], to: output, fromBus: 0, toBus: AVAudioNodeBus(index), format: format)
+        }
+    }
+
+    private func ramp(to level: Float, seconds: Double, queue: DispatchQueue, then done: (() -> Void)?) {
+        fade?.cancel()
+        fade = nil
+        let start = output.outputVolume
+        if seconds <= 0 || start == level {
+            output.outputVolume = level
+            done?()
+            return
+        }
+        let began = DispatchTime.now().uptimeNanoseconds
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let t = Float(min(1, Double(DispatchTime.now().uptimeNanoseconds - began) / 1e9 / seconds))
+            self.output.outputVolume = start + (level - start) * t
+            if t >= 1 {
+                self.fade?.cancel()
+                self.fade = nil
+                done?()
+            }
+        }
+        fade = timer
+        timer.resume()
+    }
+}
+
+/// The effects of one channel in one bank. The sampler feeds a splitter: the dry
+/// sound goes straight to the bank mixer and each of the three slots adds its effect
+/// in parallel, so effects can change while notes are sounding.
 final class EffectChain {
     let sampler: AVAudioUnitSampler
-    let destination: AVAudioMixerNode
-    private(set) var units: [EffectUnit?] = [nil, nil, nil]
-    private var types: [EffectType] = [.none, .none, .none]
+    private let slots = [EffectSlotNodes(), EffectSlotNodes(), EffectSlotNodes()]
+    private let format: AVAudioFormat
 
-    init(sampler: AVAudioUnitSampler, destination: AVAudioMixerNode) {
+    init(sampler: AVAudioUnitSampler, destination: AVAudioMixerNode, engine: AVAudioEngine) {
         self.sampler = sampler
-        self.destination = destination
-    }
-
-    func apply(_ slots: [EffectSlot], bpm: Int, engine: AVAudioEngine) {
-        let wanted = slots.map(\.type)
-        if wanted != types { rebuild(wanted, engine: engine) }
-        for (unit, slot) in zip(units, slots) { unit?.apply(slot, bpm: bpm) }
-    }
-
-    private func rebuild(_ wanted: [EffectType], engine: AVAudioEngine) {
-        let format = sampler.outputFormat(forBus: 0)
+        format = sampler.outputFormat(forBus: 0)
+        let split = AVAudioMixerNode()
+        engine.attach(split)
+        for slot in slots { slot.attach(to: engine) }
         engine.disconnectNodeOutput(sampler)
-        for unit in units { unit?.remove(from: engine) }
-        units = wanted.map { $0 == .none ? nil : EffectUnit($0, engine: engine, format: format) }
-        types = wanted
-        var previous: AVAudioNode = sampler
-        for unit in units.compactMap({ $0 }) {
-            engine.connect(previous, to: unit.input, format: format)
-            previous = unit.output
+        engine.connect(sampler, to: split, format: format)
+        var points = [AVAudioConnectionPoint(node: destination, bus: destination.nextAvailableInputBus)]
+        points += slots.map { AVAudioConnectionPoint(node: $0.input, bus: 0) }
+        engine.connect(split, to: points, fromBus: 0, format: format)
+        for slot in slots {
+            engine.connect(slot.output, to: destination, fromBus: 0, toBus: destination.nextAvailableInputBus, format: format)
         }
-        engine.connect(previous, to: destination, fromBus: 0, toBus: destination.nextAvailableInputBus, format: format)
+    }
+
+    func apply(_ settings: [EffectSlot], bpm: Int, engine: AVAudioEngine, queue: DispatchQueue) {
+        for (slot, setting) in zip(slots, settings) {
+            slot.apply(setting, bpm: bpm, engine: engine, format: format, queue: queue)
+        }
     }
 }

@@ -146,6 +146,17 @@ juce::String effectLabel (int type)
     }
 }
 
+juce::String effectShortLabel (int type)
+{
+    switch (type)
+    {
+        case fxHall: return "Sala";
+        case fxSpace: return "Espacio";
+        case fxBitcrusher: return "Crusher";
+        default: return effectLabel (type);
+    }
+}
+
 double effectDefaultMix (int type)
 {
     switch (type)

@@ -38,10 +38,13 @@ void ChannelEffects::prepare (double sampleRate, int blockSize)
     rate = sampleRate;
     wetL.assign ((size_t) blockSize, 0.0f);
     wetR.assign ((size_t) blockSize, 0.0f);
-    for (auto& s : slots)
+    tailL.assign ((size_t) blockSize, 0.0f);
+    tailR.assign ((size_t) blockSize, 0.0f);
+    for (auto& pair : slots)
+    for (auto& s : pair.procs)
     {
         s.chorus.prepare ((int) (sampleRate * 0.05));
-        s.delay.prepare ((int) (sampleRate * 2.1));
+        s.delay.prepare ((int) (sampleRate * 1.6));
         s.pitch.prepare ((int) (sampleRate * 0.1));
         s.shimmerL.assign ((size_t) blockSize, 0.0f);
         s.shimmerR.assign ((size_t) blockSize, 0.0f);
@@ -53,7 +56,8 @@ void ChannelEffects::prepare (double sampleRate, int blockSize)
 bool ChannelEffects::active (const std::array<gk::EffectSlot, 3>& wanted) const
 {
     for (size_t i = 0; i < 3; ++i)
-        if ((wanted[i].type != gk::fxNone && wanted[i].on) || slots[i].lastType != gk::fxNone) return true;
+        if ((wanted[i].type != gk::fxNone && wanted[i].on) || slots[i].procs[(size_t) slots[i].active].lastType != gk::fxNone
+            || slots[i].tailLeft > 0) return true;
     return false;
 }
 
@@ -84,21 +88,57 @@ void ChannelEffects::process (float* l, float* r, int n, const std::array<gk::Ef
     n = juce::jmin (n, (int) wetL.size());
     for (size_t i = 0; i < 3; ++i)
     {
-        auto& s = slots[i];
+        auto& pair = slots[i];
         const auto& slot = wanted[i];
         const int type = slot.on ? slot.type : gk::fxNone;
-        if (type != s.lastType) reset (s, type);
-        const float mix = (float) juce::jlimit (0.0, 1.0, slot.mix);
-        switch (type)
+        auto* current = &pair.procs[(size_t) pair.active];
+        if (type != current->lastType)
         {
-            case gk::fxChorus: chorus (s, l, r, n, mix); break;
-            case gk::fxDelay: delay (s, l, r, n, mix, bpm); break;
-            case gk::fxHall:
-            case gk::fxSpace: reverb (s, l, r, n, mix); break;
-            case gk::fxShimmer: shimmer (s, l, r, n, mix); break;
-            case gk::fxBitcrusher: crush (s, l, r, n, mix); break;
-            default: break;
+            // The old effect becomes a tail that fades out over a few seconds.
+            const bool ringing = current->lastType != gk::fxNone && current->lastType != gk::fxBitcrusher
+                                 && current->lastType != gk::fxChorus;
+            pair.tailLength = juce::jmax (1, (int) (rate * (current->lastType == gk::fxDelay ? 2.5 : 4.0)));
+            pair.tailLeft = ringing ? pair.tailLength : 0;
+            pair.tailMix = current->mix;
+            pair.active = 1 - pair.active;
+            current = &pair.procs[(size_t) pair.active];
+            reset (*current, type);
+            current->mix = 0.0f; // fades in
         }
+        // Smooth the amount so turning a knob never clicks.
+        const float target = (float) juce::jlimit (0.0, 1.0, slot.mix);
+        current->mix += (target - current->mix) * juce::jmin (1.0f, (float) n / (float) (rate * 0.05));
+        run (*current, type, l, r, n, current->mix, bpm);
+
+        if (pair.tailLeft > 0)
+        {
+            auto& tail = pair.procs[(size_t) (1 - pair.active)];
+            std::fill (tailL.begin(), tailL.begin() + n, 0.0f);
+            std::fill (tailR.begin(), tailR.begin() + n, 0.0f);
+            run (tail, tail.lastType, tailL.data(), tailR.data(), n, pair.tailMix, bpm);
+            for (int k = 0; k < n; ++k)
+            {
+                const float fade = (float) juce::jmax (0, pair.tailLeft - k) / (float) pair.tailLength;
+                l[k] += tailL[(size_t) k] * fade;
+                r[k] += tailR[(size_t) k] * fade;
+            }
+            pair.tailLeft -= n;
+            if (pair.tailLeft <= 0) reset (tail, gk::fxNone);
+        }
+    }
+}
+
+void ChannelEffects::run (Slot& s, int type, float* l, float* r, int n, float mix, int bpm)
+{
+    switch (type)
+    {
+        case gk::fxChorus: chorus (s, l, r, n, mix); break;
+        case gk::fxDelay: delay (s, l, r, n, mix, bpm); break;
+        case gk::fxHall:
+        case gk::fxSpace: reverb (s, l, r, n, mix); break;
+        case gk::fxShimmer: shimmer (s, l, r, n, mix); break;
+        case gk::fxBitcrusher: crush (s, l, r, n, mix); break;
+        default: break;
     }
 }
 

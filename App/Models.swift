@@ -60,6 +60,15 @@ enum EffectType: String, Codable, CaseIterable, Identifiable {
         case .bitcrusher: "Bitcrusher"
         }
     }
+    /// Fits a channel strip next to the knob.
+    var shortLabel: String {
+        switch self {
+        case .hall: "Sala"
+        case .space: "Espacio"
+        case .bitcrusher: "Crusher"
+        default: label
+        }
+    }
     var defaultMix: Double {
         switch self {
         case .chorus: 0.5

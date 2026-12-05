@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.16
+G-KEYS PARA MAC Y WINDOWS · prueba 0.17
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -95,3 +95,12 @@ NOVEDADES 0.16
 - Pad de tonalidad con transición suave: al tocar otro tono, el nuevo entra en
   unos 1.4 segundos mientras el anterior se desvanece en unos 2.6 segundos.
   Lo mismo al detenerlo y al cambiar la octava del sonido del pad.
+
+NOVEDADES 0.17
+- Perilla en cada efecto de audio: arrástrala hacia arriba o abajo para ajustar
+  la cantidad; doble clic (doble toque) la devuelve a su valor normal.
+- Cambiar de canción ya no corta: las teclas que mantienes siguen sonando con el
+  sonido y los efectos de la canción anterior hasta que las sueltas, y su cola
+  se apaga sola. Las notas nuevas ya suenan con la canción nueva.
+- Cambiar o apagar un efecto mientras suena tampoco corta: el efecto anterior se
+  desvanece (la reverb y el delay terminan su cola) y el nuevo entra suave.

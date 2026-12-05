@@ -79,7 +79,17 @@ private:
     std::array<juce::String, 8> status;
     juce::String padState;
     std::array<int, 128> noteShift {}; // shift used when each key went down
-    std::vector<std::unique_ptr<LayerSource>> retired;
+    /// Sounds replaced by a song change. Keys still held on them keep sounding, through
+    /// their channel's effects, until released; then they ring out and are freed.
+    struct Retired
+    {
+        std::unique_ptr<LayerSource> source;
+        int layer = -1; // channel 0-7, or -1 for the pad and the percussion
+        float gain = 1.0f;
+    };
+    std::array<float, 8> renderedGain {};
+    std::vector<Retired> retired;
+    void retire (std::unique_ptr<LayerSource> source, int layer, bool release);
     std::unique_ptr<LayerSource> drums;
     /// Two pad voices so a new key fades in while the previous one fades out.
     struct PadVoice

@@ -80,6 +80,7 @@ public:
     /// Effect slots: 0 is the MIDI effect, 1-3 the audio effects.
     std::function<void (int slot)> onToggleEffect;
     std::function<void (int slot, juce::Rectangle<int> screenArea)> onOpenEffect;
+    std::function<void (int slot, double amount)> onEffectAmount;   // slots 1-3
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -94,6 +95,15 @@ private:
     juce::Rectangle<int> headerArea, soundArea, valueArea;
     std::array<juce::Rectangle<int>, 4> effectAreas;
     void paintEffect (juce::Graphics&, int slot);
+    juce::Rectangle<int> knobArea (int slot) const;
+    int turningSlot = -1;
+    double turnStart = 0.0;
+    bool turned = false;
+public:
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
 };
 
 /// Setlist rows: number, title and key; right-click for more.

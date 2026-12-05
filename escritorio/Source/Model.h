@@ -29,6 +29,7 @@ juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 enum EffectType { fxNone = 0, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, effectTypeCount };
 extern const char* const effectIds[effectTypeCount];
 juce::String effectLabel (int type);
+juce::String effectShortLabel (int type); // fits a channel strip
 double effectDefaultMix (int type);
 int effectFromId (const juce::String&);
 

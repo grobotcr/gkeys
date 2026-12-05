@@ -95,6 +95,37 @@ int main (int argc, char** argv)
         if (! ok) ++failures;
     }
 
+    // Changing the effect while sound is playing must not click.
+    {
+        ChannelEffects fx;
+        fx.prepare (48000.0, 512);
+        std::array<gk::EffectSlot, 3> slots;
+        slots[0] = { gk::fxHall, true, 0.6 };
+        std::vector<float> l (512), r (512);
+        float last = 0.0f, worst = 0.0f, steady = 0.0f;
+        for (int block = 0; block < 300; ++block)
+        {
+            if (block == 100) slots[0] = { gk::fxDelay, true, 0.6 };
+            if (block == 200) slots[0].on = false;
+            for (int i = 0; i < 512; ++i)
+            {
+                const float t = (float) (block * 512 + i) / 48000.0f;
+                l[(size_t) i] = r[(size_t) i] = 0.3f * std::sin (6.2831853f * 110.0f * t);
+            }
+            fx.process (l.data(), r.data(), 512, slots, 90);
+            for (int i = 0; i < 512; ++i)
+            {
+                const float jump = std::abs (l[(size_t) i] - last);
+                if (block > 2 && block < 99) steady = juce::jmax (steady, jump);
+                if ((block >= 99 && block <= 102) || (block >= 199 && block <= 202)) worst = juce::jmax (worst, jump);
+                last = l[(size_t) i];
+            }
+        }
+        const bool ok = worst <= steady * 1.5f + 0.01f;
+        std::cout << (ok ? "OK    " : "FALLA ") << "cambio de efecto sin golpes, salto=" << worst << " normal=" << steady << "\n";
+        if (! ok) ++failures;
+    }
+
     std::cout << "nota c#4=" << sources::parseNoteName ("c#4") << " Db3=" << sources::parseNoteName ("Db3")
               << " A0=" << sources::parseNoteName ("A0") << " bb2=" << sources::parseNoteName ("bb2") << "\n";
     if (sources::parseNoteName ("c#4") != 61 || sources::parseNoteName ("Db3") != 49 || sources::parseNoteName ("A0") != 21

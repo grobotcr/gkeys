@@ -35,6 +35,7 @@ private:
     struct Slot
     {
         int lastType = gk::fxNone;
+        float mix = 0.0f;   // smoothed amount
         DelayBuffer chorus, delay, pitch;
         juce::Reverb reverb;
         float lfo = 0.0f;
@@ -51,7 +52,18 @@ private:
     void shimmer (Slot&, float* l, float* r, int n, float mix);
     void crush (Slot&, float* l, float* r, int n, float mix);
 
-    std::array<Slot, 3> slots;
+    /// Each slot has two processors: when the effect changes, the old one keeps
+    /// ringing (with no new input) while the new one starts.
+    struct SlotPair
+    {
+        std::array<Slot, 2> procs;
+        int active = 0;
+        int tailLeft = 0, tailLength = 1;
+        float tailMix = 0.0f;
+    };
+    void run (Slot&, int type, float* l, float* r, int n, float mix, int bpm);
+    std::array<SlotPair, 3> slots;
+    std::vector<float> tailL, tailR;
     std::vector<float> wetL, wetR;
     double rate = 48000.0;
 };

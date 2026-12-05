@@ -24,15 +24,18 @@ private struct SlotFace: View {
     let empty: Bool
     let on: Bool
     let color: Color
+    var amount: Binding<Double>? = nil
+    var defaultAmount: Double = 0.35
     let toggle: () -> Void
     let open: () -> Void
+    @State private var turning = false
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: toggle) {
                 Image(systemName: "power").font(.system(size: 13, weight: .bold))
                     .foregroundStyle(on && !empty ? Color(white: 0.07) : GK.muted)
-                    .frame(width: 30, height: 34)
+                    .frame(width: 26, height: 38)
                     .background(on && !empty ? color : GK.well)
             }
             .buttonStyle(.plain)
@@ -40,17 +43,22 @@ private struct SlotFace: View {
             .accessibilityLabel(on ? "Apagar \(name)" : "Encender \(name)")
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(caption).font(GK.font(9, .medium)).foregroundStyle(GK.muted)
-                    Text(name).font(GK.font(12, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(turning ? "\(Int((amount?.wrappedValue ?? 0) * 100))%" : caption)
+                        .font(GK.font(9, .medium)).foregroundStyle(turning ? color : GK.muted)
+                    Text(name).font(GK.font(12, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         .foregroundStyle(empty ? GK.muted : GK.text)
                 }
-                .padding(.horizontal, 6)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                .background(GK.raised)
+                .padding(.leading, 5)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let amount, !empty {
+                Knob(value: amount, defaultValue: defaultAmount, color: on ? color : GK.muted, turning: $turning)
+                    .frame(width: 32, height: 38)
+            }
         }
+        .background(GK.raised)
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.black.opacity(0.5)))
     }
@@ -114,8 +122,11 @@ struct AudioEffectButton: View {
     @State private var open = false
 
     var body: some View {
-        SlotFace(caption: "Audio 0\(number + 1)", name: slot.type.label, empty: slot.type == .none,
+        SlotFace(caption: slot.type == .hall || slot.type == .space ? "Reverb" : "FX \(number + 1)",
+                 name: slot.type.shortLabel, empty: slot.type == .none,
                  on: slot.isOn, color: color,
+                 amount: Binding(get: { slot.mix }, set: { value in change { $0.mix = value } }),
+                 defaultAmount: slot.type.defaultMix,
                  toggle: { change { $0.isOn.toggle() } },
                  open: { open = true })
         .popover(isPresented: $open) {
@@ -231,5 +242,53 @@ struct TempoControl: View {
         let gaps = zip(taps.dropFirst(), taps).map { $0.0.timeIntervalSince($0.1) }
         let average = gaps.reduce(0, +) / Double(gaps.count)
         if average > 0 { set(Int((60 / average).rounded())) }
+    }
+}
+
+/// A small rotary knob in the style of a hardware mixer: drag up or down to turn
+/// it, double-tap to go back to the effect's usual amount.
+struct Knob: View {
+    @Binding var value: Double
+    let defaultValue: Double
+    let color: Color
+    @Binding var turning: Bool
+    @State private var start: Double?
+
+    private let sweep = 0.75 // three quarters of a turn
+
+    var body: some View {
+        ZStack {
+            Circle().trim(from: 0, to: sweep)
+                .stroke(Color(white: 0.2), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            Circle().trim(from: 0, to: sweep * max(0, min(1, value)))
+                .stroke(color, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            Circle().fill(Color(white: 0.13)).padding(6)
+            Capsule().fill(Color.white.opacity(0.9))
+                .frame(width: 2, height: 7)
+                .offset(y: -6)
+                .rotationEffect(.degrees(-135 + 270 * max(0, min(1, value))))
+        }
+        .frame(width: 24, height: 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if start == nil { start = value; turning = true }
+                    let delta = Double(-drag.translation.height) / 160
+                    let next = max(0, min(1, (start ?? value) + delta))
+                    if abs(next - value) >= 0.005 { value = (next * 100).rounded() / 100 }
+                }
+                .onEnded { _ in start = nil; turning = false }
+        )
+        .simultaneousGesture(TapGesture(count: 2).onEnded { value = defaultValue })
+        .accessibilityElement()
+        .accessibilityLabel("Cantidad del efecto")
+        .accessibilityValue("\(Int(value * 100)) por ciento")
+        .accessibilityAdjustableAction { direction in
+            value = max(0, min(1, value + (direction == .increment ? 0.05 : -0.05)))
+        }
     }
 }

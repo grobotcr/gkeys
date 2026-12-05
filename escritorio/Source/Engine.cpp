@@ -47,7 +47,7 @@ void Engine::timerCallback()
         const juce::SpinLock::ScopedLockType sl (lock);
         for (auto it = retired.begin(); it != retired.end();)
         {
-            if ((*it)->isSilent()) { done.push_back (std::move (*it)); it = retired.erase (it); }
+            if (it->source->isSilent()) { done.push_back (std::move (it->source)); it = retired.erase (it); }
             else ++it;
         }
     }
@@ -82,7 +82,7 @@ void Engine::requestSound (int slot, const gk::SoundRef& ref)
             {
                 for (int v = 0; v < 2; ++v) { pads[(size_t) v].base = -1; pads[(size_t) v].gain = 0.0f; }
                 old = std::move (pads[0].source);
-                if (pads[1].source != nullptr) retired.push_back (std::move (pads[1].source));
+                if (pads[1].source != nullptr) retire (std::move (pads[1].source), -1, true);
             }
             else
             {
@@ -131,7 +131,7 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
         if (drums != nullptr)
         {
             drums->allNotesOff (false);
-            retired.push_back (std::move (drums));
+            retire (std::move (drums), -1, true);
         }
         drums = std::move (source);
         return;
@@ -148,7 +148,7 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
                 if (voice.source != nullptr)
                 {
                     voice.source->allNotesOff (false);
-                    retired.push_back (std::move (voice.source));
+                    retire (std::move (voice.source), -1, true);
                 }
                 voice.base = -1;
                 voice.gain = 0.0f;
@@ -165,10 +165,7 @@ void Engine::install (int slot, int gen, std::unique_ptr<LayerSource> source, co
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         if (sources[(size_t) slot] != nullptr)
-        {
-            sources[(size_t) slot]->allNotesOff (false);
-            retired.push_back (std::move (sources[(size_t) slot]));
-        }
+            retire (std::move (sources[(size_t) slot]), slot < 8 ? slot : -1, slot >= 8);
         sources[(size_t) slot] = std::move (source);
     }
     if (slot < 8) status[(size_t) slot] = sources[(size_t) slot] != nullptr ? juce::String() : error;
@@ -279,6 +276,14 @@ void Engine::setDrone (int midiNote)
     }
 }
 
+void Engine::retire (std::unique_ptr<LayerSource> source, int layer, bool release)
+{
+    // Called with the lock held.
+    if (source == nullptr) return;
+    if (release) source->allNotesOff (false);
+    retired.push_back ({ std::move (source), layer, layer >= 0 ? renderedGain[(size_t) layer] : 1.0f });
+}
+
 void Engine::startPad (int v, int key, bool fade)
 {
     auto& voice = pads[(size_t) v];
@@ -317,7 +322,7 @@ void Engine::panic()
 {
     const juce::SpinLock::ScopedLockType sl (lock);
     for (auto& s : sources) if (s != nullptr) s->allNotesOff (true);
-    for (auto& s : retired) s->allNotesOff (true);
+    for (auto& s : retired) s.source->allNotesOff (true);
     for (int v = 0; v < 2; ++v)
     {
         if (pads[(size_t) v].source != nullptr) pads[(size_t) v].source->allNotesOff (true);
@@ -447,6 +452,7 @@ void Engine::handle (const juce::MidiMessage& m)
         {
             const juce::SpinLock::ScopedLockType sl (lock);
             for (int i = 0; i < 8; ++i) if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setSustain (value >= 64);
+            for (auto& old : retired) if (old.layer >= 0) old.source->setSustain (value >= 64);
         }
         else if (cc != 0 && cc != 32 && cc != 120 && cc != 123)
         {
@@ -497,7 +503,11 @@ void Engine::handle (const juce::MidiMessage& m)
                         }
                         auto& count = soundingCount[(size_t) i][(size_t) note];
                         auto& notes = soundingNotes[(size_t) i][(size_t) note];
-                        for (int k = 0; k < count; ++k) source->noteOff (notes[(size_t) k]);
+                        for (int k = 0; k < count; ++k)
+                        {
+                            source->noteOff (notes[(size_t) k]);
+                            for (auto& old : retired) if (old.layer == i) old.source->noteOff (notes[(size_t) k]);
+                        }
                         count = expand (played, note, effect, notes);
                         for (int k = 0; k < count; ++k) source->noteOn (notes[(size_t) k], m.getFloatVelocity());
                     }
@@ -513,8 +523,12 @@ void Engine::handle (const juce::MidiMessage& m)
                     auto& count = soundingCount[(size_t) i][(size_t) note];
                     if (count > 0)
                     {
-                        if (source != nullptr)
-                            for (int k = 0; k < count; ++k) source->noteOff (soundingNotes[(size_t) i][(size_t) note][(size_t) k]);
+                        for (int k = 0; k < count; ++k)
+                        {
+                            const int played = soundingNotes[(size_t) i][(size_t) note][(size_t) k];
+                            if (source != nullptr) source->noteOff (played);
+                            for (auto& old : retired) if (old.layer == i) old.source->noteOff (played);
+                        }
                         count = 0;
                         continue;
                     }
@@ -549,7 +563,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     layerWork.setSize (2, blockSize);
     for (auto& e : effects) e.prepare (sampleRate, blockSize);
     for (auto& s : sources) if (s != nullptr) s->prepare (sampleRate, blockSize);
-    for (auto& s : retired) s->prepare (sampleRate, blockSize);
+    for (auto& s : retired) s.source->prepare (sampleRate, blockSize);
     for (auto& voice : pads) if (voice.source != nullptr) voice.source->prepare (sampleRate, blockSize);
     if (drums != nullptr) drums->prepare (sampleRate, blockSize);
     reverb.setSampleRate (sampleRate);
@@ -606,24 +620,25 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
             for (int i = 0; i < 8; ++i)
             {
                 auto& s = sources[(size_t) i];
-                if (s == nullptr) continue;
                 const auto& layer = song.layers[(size_t) i];
                 const float gain = layer.muted ? 0.0f : (float) layer.volume;
                 auto& fx = effects[(size_t) i];
-                if (! fx.active (layer.effects))
-                {
-                    s->renderAdd (l, r, n, gain);
-                    continue;
-                }
+                bool any = s != nullptr;
+                for (auto& old : retired) any = any || old.layer == i;
+                if (! any && ! fx.active (layer.effects)) continue;
                 layerWork.clear (0, n);
                 auto* left = layerWork.getWritePointer (0);
                 auto* right = layerWork.getWritePointer (1);
-                s->renderAdd (left, right, n, 1.0f);
+                renderedGain[(size_t) i] = gain;
+                if (s != nullptr) s->renderAdd (left, right, n, gain);
+                // A replaced sound keeps the level it had, so held notes don't jump.
+                for (auto& old : retired)
+                    if (old.layer == i) old.source->renderAdd (left, right, n, old.gain);
                 fx.process (left, right, n, layer.effects, song.tempo);
-                juce::FloatVectorOperations::addWithMultiply (l, left, gain, n);
-                juce::FloatVectorOperations::addWithMultiply (r, right, gain, n);
+                juce::FloatVectorOperations::add (l, left, n);
+                juce::FloatVectorOperations::add (r, right, n);
             }
-            for (auto& s : retired) s->renderAdd (l, r, n, 1.0f);
+            for (auto& s : retired) if (s.layer < 0) s.source->renderAdd (l, r, n, 1.0f);
             if (sources[8] != nullptr) sources[8]->renderAdd (l, r, n, 0.8f);
             if (drums != nullptr) drums->renderAdd (l, r, n, drumLevel.load());
             for (int v = 0; v < 2; ++v)
