@@ -14,6 +14,8 @@ public:
     ~MainComponent() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    /// Sizes the whole interface: a percentage, or 0 to fit the screen.
+    void applyInterfaceScale (bool resizeWindow);
 
 private:
     // Session operations (mirror the iPad app's PerformanceModel).

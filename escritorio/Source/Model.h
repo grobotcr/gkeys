@@ -184,6 +184,7 @@ struct Session
     std::array<FxPad, 12> fxPads;      // the pad panel's second mode
     double fxVolume = 0.8;
     int padPanelMode = 0;              // 0 pads de tonalidad, 1 efectos
+    int interfaceScale = 0;            // percent; 0 = fit the screen automatically
 };
 
 Song makeSong (const juce::String& title, int key, Layer first, Layer second);

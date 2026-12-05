@@ -526,6 +526,7 @@ Session loadSession()
     if (auto* files = root.getProperty ("libraryFiles", {}).getArray())
         for (auto& f : *files) s.libraryFiles.addIfNotAlreadyThere (f.toString());
     s.padPanelMode = juce::jlimit (0, 1, (int) root.getProperty ("padPanelMode", 0));
+    s.interfaceScale = juce::jlimit (0, 150, (int) root.getProperty ("interfaceScale", 0));
     if (auto* categories = root.getProperty ("soundCategories", {}).getDynamicObject())
         for (auto& p : categories->getProperties()) s.soundCategories[p.name.toString()] = p.value.toString();
     if (auto* hidden = root.getProperty ("hiddenSounds", {}).getArray())
@@ -617,6 +618,7 @@ bool saveSession (const Session& s)
     for (auto& f : s.libraryFiles) files.add (f);
     root->setProperty ("libraryFiles", files);
     root->setProperty ("padPanelMode", s.padPanelMode);
+    root->setProperty ("interfaceScale", s.interfaceScale);
     root->setProperty ("master", s.master);
     root->setProperty ("padVolume", s.padVolume);
     root->setProperty ("reverb", s.reverb);

@@ -5,7 +5,7 @@ class GKeysApplication : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return "G-KEYS"; }
-    const juce::String getApplicationVersion() override { return "0.22.0"; }
+    const juce::String getApplicationVersion() override { return "0.23.0"; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
     void initialise (const juce::String&) override
@@ -38,8 +38,12 @@ private:
            #else
             setUsingNativeTitleBar (true);
             setResizable (true, false);
-            setResizeLimits (1100, 720, 4000, 3000);
-            centreWithSize (getWidth(), getHeight());
+            // The content already chose the interface size (Tamaño de la interfaz);
+            // the window fits inside the screen at that size.
+            if (auto* content = dynamic_cast<MainComponent*> (getContentComponent()))
+                content->applyInterfaceScale (true);
+            else
+                centreWithSize (getWidth(), getHeight());
            #endif
             setVisible (true);
         }

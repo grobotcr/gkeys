@@ -361,6 +361,7 @@ MainComponent::MainComponent()
     refresh();
     setWantsKeyboardFocus (true);
     setSize (1180, 796);
+    applyInterfaceScale (false);
     startTimer (200);
     setPadPanelMode (session.padPanelMode);
 
@@ -1148,6 +1149,33 @@ void MainComponent::showFxMenu (int pad)
 
 // MARK: - Menus and dialogs
 
+void MainComponent::applyInterfaceScale (bool resizeWindow)
+{
+   #if ! JUCE_ANDROID
+    const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    if (display == nullptr) return;
+    // userArea comes in G-KEYS's current units; turn it back into the system's own
+    // pixels (already without the taskbar or dock) before choosing the size.
+    const float previous = juce::Desktop::getInstance().getGlobalScaleFactor();
+    const auto area = (display->userArea.toFloat() * previous).toNearestInt();
+    float scale = session.interfaceScale / 100.0f;
+    if (session.interfaceScale == 0)
+        scale = juce::jlimit (0.55f, 1.0f, juce::jmin ((float) area.getWidth() / 1200.0f, (float) (area.getHeight() - 40) / 800.0f));
+    juce::Desktop::getInstance().setGlobalScaleFactor (scale);
+    if (auto* window = dynamic_cast<juce::DocumentWindow*> (getTopLevelComponent()))
+    {
+        window->setResizeLimits (juce::jmin (1100, (int) (area.getWidth() / scale)), juce::jmin (720, (int) ((area.getHeight() - 40) / scale)), 4000, 3000);
+        if (resizeWindow)
+        {
+            const int w = juce::jmin (1180, (int) (area.getWidth() / scale)), h = juce::jmin (796, (int) ((area.getHeight() - 40) / scale));
+            window->centreWithSize (w, h);
+        }
+    }
+   #else
+    juce::ignoreUnused (resizeWindow);
+   #endif
+}
+
 void MainComponent::showMenu()
 {
     juce::PopupMenu menu;
@@ -1156,8 +1184,22 @@ void MainComponent::showMenu()
     menu.addItem (1, juce::String::fromUTF8 ("Salida de audio…"));
     menu.addItem (2, juce::String::fromUTF8 ("Controles MIDI…"));
     menu.addItem (3, juce::String::fromUTF8 ("Editar canción y sonidos…"), current() != nullptr);
+   #if ! JUCE_ANDROID
+    juce::PopupMenu sizes;
+    sizes.addItem (200, juce::String::fromUTF8 ("Automático (ajustar a la pantalla)"), true, session.interfaceScale == 0);
+    for (int p : { 60, 70, 80, 90, 100, 110, 125 })
+        sizes.addItem (200 + p, juce::String (p) + "%", true, session.interfaceScale == p);
+    menu.addSubMenu (juce::String::fromUTF8 ("Tamaño de la interfaz"), sizes);
+   #endif
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuButton), [this] (int r)
     {
+        if (r >= 200 && r <= 400)
+        {
+            session.interfaceScale = r - 200;
+            save();
+            applyInterfaceScale (true);
+            return;
+        }
         if (r == 1) openAudioSettings();
         if (r == 2) openMidiLearn();
         if (r == 3) openEditor();

@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.22
+G-KEYS PARA TABLET ANDROID · prueba 0.23
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.

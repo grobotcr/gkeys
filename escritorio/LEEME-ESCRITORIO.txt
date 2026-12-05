@@ -1,4 +1,4 @@
-G-KEYS PARA MAC Y WINDOWS · prueba 0.22
+G-KEYS PARA MAC Y WINDOWS · prueba 0.23
 
 Es la misma app de escenario del iPad, con el mismo diseño. No trae sonidos de
 fábrica: los canales empiezan en "Sin sonido" y tú eliges tus SF2, SFZ o WAV
@@ -151,3 +151,8 @@ NOVEDADES 0.22
   al toque (en 0 todas las notas suenan igual) y Envolvente AHDSR (Ataque,
   Hold, Decay, Sustain, Release) para entradas suaves y colas largas.
   "Editar canción…" sigue ahí.
+
+NOVEDADES 0.23
+- Pantallas pequeñas (por ejemplo 1366 x 768): G-KEYS ajusta solo el tamaño de
+  toda la interfaz para que quepa en la pantalla.
+- Menú (☰) > Tamaño de la interfaz: Automático o un tamaño fijo (60% a 125%).
