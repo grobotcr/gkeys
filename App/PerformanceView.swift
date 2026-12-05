@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum Palette {
     static let background = Color(red: 0.066, green: 0.078, blue: 0.115)
@@ -506,6 +507,9 @@ private struct MonitorRow: View {
 struct AudioSheet: View {
     @EnvironmentObject private var model: PerformanceModel
     @Environment(\.dismiss) private var dismiss
+    @State private var exporting: GKeysBackupFile? = nil
+    @State private var importing = false
+    @State private var confirmData: Data? = nil
     var body: some View {
         NavigationStack {
             Form {
@@ -530,6 +534,12 @@ struct AudioSheet: View {
                     Text("iPadOS decide la salida USB activa y el tamaño final del búfer. Esta pantalla muestra los valores que realmente concedió el dispositivo.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("Llevar tus canciones a otro iPad") {
+                    Button("Exportar sesión…") { exporting = GKeysBackupFile(data: model.exportBackup() ?? Data()) }
+                    Button("Importar sesión…") { importing = true }
+                    Text("Guarda un archivo .gkeys con tus canciones, ajustes, controles MIDI y los sonidos de los pads de efectos. Los sonidos SF2 no van dentro: impórtalos también en el otro iPad y G-KEYS los encuentra por su nombre.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Conexión para el escenario") {
                     Text("iPad USB-C → hub USB-C con alimentación → Focusrite y Oxygen 61. Conecta las salidas L/R de la Focusrite a la consola, o prueba primero con audífonos en la Focusrite.")
                     Text("La app usa los primeros dos canales de la interfaz que iPadOS seleccione. La detección de USB no garantiza compatibilidad con todas las interfaces ni permite escoger otra salida dentro de la app.")
@@ -541,6 +551,24 @@ struct AudioSheet: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { dismiss() } } }
         }
         .presentationDetents([.large])
+        .fileExporter(isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+                      document: exporting, contentType: GKeysBackupFile.type,
+                      defaultFilename: "Sesion G-KEYS") { _ in exporting = nil }
+        .fileImporter(isPresented: $importing, allowedContentTypes: GKeysBackupFile.readableContentTypes) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            confirmData = try? Data(contentsOf: url)
+        }
+        .confirmationDialog("¿Reemplazar las canciones y ajustes de este iPad por los de la sesión importada?",
+                            isPresented: Binding(get: { confirmData != nil }, set: { if !$0 { confirmData = nil } }),
+                            titleVisibility: .visible) {
+            Button("Importar", role: .destructive) {
+                if let data = confirmData, model.importBackup(data) { dismiss() }
+                confirmData = nil
+            }
+            Button("Cancelar", role: .cancel) { confirmData = nil }
+        }
     }
 }
 
@@ -605,4 +633,15 @@ struct SongEditor: View {
             }
         }
     }
+}
+
+
+/// The .gkeys file written by "Exportar sesión…".
+struct GKeysBackupFile: FileDocument {
+    static let type = UTType(filenameExtension: "gkeys", conformingTo: .data) ?? .data
+    static var readableContentTypes: [UTType] { [type, .json, .data] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

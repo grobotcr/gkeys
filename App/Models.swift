@@ -423,6 +423,9 @@ struct Session: Codable {
     var fxPads: [FXPad]? = nil
     var fxVolume: Double? = nil
     var padPanelMode: Int? = nil         // 0 pads de tonalidad, 1 efectos
+    /// Set once the sounds of early versions were cleared (never again after that,
+    /// so an imported session keeps sounds that are still to be imported).
+    var bundledCleanupDone: Bool? = nil
     var effectPads: [FXPad] {
         let saved = fxPads ?? []
         return (0..<12).map { $0 < saved.count ? saved[$0] : FXPad() }

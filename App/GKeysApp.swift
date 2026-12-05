@@ -54,7 +54,10 @@ final class PerformanceModel: ObservableObject {
             session.bindings = session.assignments.map { MIDIBinding(kind: "cc", channel: -1, number: $0.value, action: $0.key) }
         }
         library = scannedLibrary()
-        forgetMissingSounds()
+        if session.bundledCleanupDone != true {
+            forgetMissingSounds()
+            session.bundledCleanupDone = true
+        }
         applyDefaultSounds()
         rig.onEvent = { [weak self] event in self?.handleEvent(event) }
         rig.onNotes = { [weak self] count in self?.activeNotes = count }
@@ -65,6 +68,11 @@ final class PerformanceModel: ObservableObject {
         midi = MIDIInput { [weak audioRig] bytes in audioRig?.receive(bytes) }
         midi?.onCount = { [weak self] count in self?.midiSources = count }
         midiSources = midi?.sourceCount ?? 0
+        applyWholeSession()
+    }
+
+    /// Sends the whole session to the audio engine (at start and after an import).
+    private func applyWholeSession() {
         if let current { rig.select(current) }
         rig.setPadSound(session.padSound)
         rig.setDrumSound(session.drumSound)
@@ -167,6 +175,46 @@ final class PerformanceModel: ObservableObject {
         rig.setMaster(level)
         save()
     }
+    // MARK: - Moving the session to another iPad
+
+    /// A backup: the session plus the audio of the effect pads. Sounds (SF2) are
+    /// not included; once imported on the other iPad they are found by file name.
+    struct Backup: Codable {
+        var format = "G-KEYS iPad"
+        var version = 1
+        var session: Session
+        var effects: [String: Data]
+    }
+
+    func exportBackup() -> Data? {
+        var effects: [String: Data] = [:]
+        for pad in session.effectPads {
+            if let url = fxURL(pad), let data = try? Data(contentsOf: url) { effects[url.lastPathComponent] = data }
+        }
+        return try? JSONEncoder().encode(Backup(session: session, effects: effects))
+    }
+
+    /// Replaces this iPad's songs and settings with a backup's.
+    func importBackup(_ data: Data) -> Bool {
+        guard let backup = try? JSONDecoder().decode(Backup.self, from: data) else {
+            error = "Ese archivo no es una sesión de G-KEYS para iPad. (Las sesiones de la computadora no se pueden abrir en el iPad.)"
+            return false
+        }
+        for (name, audio) in backup.effects {
+            try? audio.write(to: Self.effectsFolder.appendingPathComponent(name), options: .atomic)
+        }
+        rig.panic()
+        var imported = backup.session
+        imported.bufferMilliseconds = session.bufferMilliseconds   // this iPad's audio setting
+        imported.bundledCleanupDone = true
+        if !imported.songs.contains(where: { $0.id == imported.selected }) { imported.selected = imported.songs.first?.id }
+        session = imported
+        library = scannedLibrary()
+        save()
+        applyWholeSession()
+        return true
+    }
+
     // MARK: - Sound-effect pads
 
     @Published var fxPlaying: Set<Int> = []
@@ -371,6 +419,11 @@ final class PerformanceModel: ObservableObject {
         if session.drumSound?.file == file { session.drumSound = nil; rig.setDrumSound(nil) }
         applyDefaultSounds()
         save()
+        applyWholeSession()
+    }
+
+    /// Sends the whole session to the audio engine (at start and after an import).
+    private func applyWholeSession() {
         if let current { rig.select(current) }
         rig.setPadSound(session.padSound)
         pushShifts()
