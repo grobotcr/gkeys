@@ -342,11 +342,92 @@ void Engine::setDrone (int midiNote)
     }
 }
 
+void Engine::envelopeNoteOn (int layer)
+{
+    auto& e = envelopes[(size_t) layer];
+    if (e.held == 0 || e.stage == 4 || e.stage == 0)
+    {
+        flushPending (layer);   // notes still releasing are let go now
+        e.stage = 1;            // attack, from the current level
+    }
+    ++e.held;
+}
+
+void Engine::envelopeNoteOff (int layer)
+{
+    auto& e = envelopes[(size_t) layer];
+    e.held = juce::jmax (0, e.held - 1);
+    const bool pedal = sustainDown && ! song.layers[(size_t) layer].noPedal;
+    if (e.held == 0 && ! pedal) e.stage = 4;
+}
+
+void Engine::flushPending (int layer)
+{
+    auto& e = envelopes[(size_t) layer];
+    auto& source = sources[(size_t) layer];
+    for (int n = 0; n < 128; ++n)
+        if (e.pending[(size_t) n])
+        {
+            e.pending[(size_t) n] = false;
+            if (source != nullptr) source->noteOff (n);
+        }
+}
+
+void Engine::renderEnvelope (int layer, float* l, float* r, int n)
+{
+    const auto& lp = song.layers[(size_t) layer];
+    auto& e = envelopes[(size_t) layer];
+    if (! lp.envelopeOn)
+    {
+        if (e.stage != 0) { flushPending (layer); e = Envelope(); }
+        return;
+    }
+    const double attack = gk::envelopeSeconds (lp.attack, 0.002, 4.0);
+    const double decay = gk::envelopeSeconds (lp.decay, 0.01, 4.0);
+    const double release = gk::envelopeSeconds (lp.release, 0.02, 6.0);
+    const float sustain = (float) lp.sustain;
+    const float attackStep = (float) (1.0 / (attack * sampleRate));
+    const float decayRate = (float) (1.0 - std::exp (-1.0 / (decay * sampleRate * 0.25)));
+    const float releaseRate = (float) (1.0 - std::exp (-1.0 / (release * sampleRate * 0.25)));
+    for (int i = 0; i < n; ++i)
+    {
+        switch (e.stage)
+        {
+            case 1:
+                e.gain += attackStep;
+                if (e.gain >= 1.0f) { e.gain = 1.0f; e.stage = 2; e.holdLeft = lp.hold * 2.0 * sampleRate; }
+                break;
+            case 2:
+                if (--e.holdLeft <= 0.0) e.stage = 3;
+                break;
+            case 3:
+                e.gain += (sustain - e.gain) * decayRate;
+                break;
+            case 4:
+                e.gain -= e.gain * releaseRate;
+                if (e.gain < 0.0005f) { e.gain = 0.0f; e.stage = 0; flushPending (layer); }
+                break;
+            default:
+                e.gain = 0.0f;
+                break;
+        }
+        l[i] *= e.gain;
+        r[i] *= e.gain;
+    }
+}
+
 void Engine::retire (std::unique_ptr<LayerSource> source, int layer, bool release)
 {
     // Called with the lock held.
     if (source == nullptr) return;
     if (release) source->allNotesOff (false);
+    if (layer >= 0)
+    {
+        // Notes waiting for the envelope to release are let go on the old sound.
+        auto& e = envelopes[(size_t) layer];
+        for (int n = 0; n < 128; ++n)
+            if (e.pending[(size_t) n]) { e.pending[(size_t) n] = false; source->noteOff (n); }
+    }
     retired.push_back ({ std::move (source), layer, layer >= 0 ? renderedGain[(size_t) layer] : 1.0f });
 }
 
@@ -386,6 +467,10 @@ void Engine::fadePad (int v, float target, double seconds, bool stopAfter)
 
 void Engine::panic()
 {
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        for (auto& e : envelopes) e = Envelope();
+    }
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         for (auto& v : fx) v.position = -1.0;
@@ -524,8 +609,18 @@ void Engine::handle (const juce::MidiMessage& m)
         if (cc == 64)
         {
             const juce::SpinLock::ScopedLockType sl (lock);
-            for (int i = 0; i < 8; ++i) if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setSustain (value >= 64);
-            for (auto& old : retired) if (old.layer >= 0) old.source->setSustain (value >= 64);
+            const bool down = value >= 64;
+            sustainDown = down;
+            for (int i = 0; i < 8; ++i)
+            {
+                // "Sin pedal" channels ignore it.
+                const bool ignore = hasSong && song.layers[(size_t) i].noPedal;
+                if (sources[(size_t) i] != nullptr) sources[(size_t) i]->setSustain (down && ! ignore);
+                if (! down && hasSong && song.layers[(size_t) i].envelopeOn && envelopes[(size_t) i].held == 0
+                    && envelopes[(size_t) i].stage != 0 && envelopes[(size_t) i].stage != 4)
+                    envelopes[(size_t) i].stage = 4;
+            }
+            for (auto& old : retired) if (old.layer >= 0) old.source->setSustain (down);
         }
         else if (cc != 0 && cc != 32 && cc != 120 && cc != 123)
         {
@@ -581,8 +676,24 @@ void Engine::handle (const juce::MidiMessage& m)
                             source->noteOff (notes[(size_t) k]);
                             for (auto& old : retired) if (old.layer == i) old.source->noteOff (notes[(size_t) k]);
                         }
+                        if (layer.mono)
+                        {
+                            // One note at a time: the new key replaces the others.
+                            for (int other = 0; other < 128; ++other)
+                            {
+                                auto& c = soundingCount[(size_t) i][(size_t) other];
+                                if (other == note || c == 0) continue;
+                                for (int k = 0; k < c; ++k) source->noteOff (soundingNotes[(size_t) i][(size_t) other][(size_t) k]);
+                                c = 0;
+                                if (layer.envelopeOn) envelopes[(size_t) i].held = juce::jmax (0, envelopes[(size_t) i].held - 1);
+                            }
+                            flushPending (i);
+                        }
+                        if (layer.envelopeOn) envelopeNoteOn (i);
+                        // Touch sensitivity: 0 plays every note at the same level.
+                        const float velocity = (float) (layer.touch * m.getFloatVelocity() + (1.0 - layer.touch) * 0.8);
                         count = expand (played, note, effect, notes);
-                        for (int k = 0; k < count; ++k) source->noteOn (notes[(size_t) k], m.getFloatVelocity());
+                        for (int k = 0; k < count; ++k) source->noteOn (notes[(size_t) k], velocity);
                     }
                 }
                 forward = true; // shown in the MIDI monitor
@@ -596,13 +707,17 @@ void Engine::handle (const juce::MidiMessage& m)
                     auto& count = soundingCount[(size_t) i][(size_t) note];
                     if (count > 0)
                     {
+                        const bool envelope = song.layers[(size_t) i].envelopeOn && source != nullptr;
                         for (int k = 0; k < count; ++k)
                         {
                             const int played = soundingNotes[(size_t) i][(size_t) note][(size_t) k];
-                            if (source != nullptr) source->noteOff (played);
+                            // With an envelope the note waits for the release to end.
+                            if (envelope) envelopes[(size_t) i].pending[(size_t) played] = true;
+                            else if (source != nullptr) source->noteOff (played);
                             for (auto& old : retired) if (old.layer == i) old.source->noteOff (played);
                         }
                         count = 0;
+                        if (envelope) envelopeNoteOff (i);
                         continue;
                     }
                     const int played = note + noteShift[(size_t) note] + song.layers[(size_t) i].transpose + soundShifts[(size_t) i] * 12;
@@ -705,6 +820,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* 
                 auto* right = layerWork.getWritePointer (1);
                 renderedGain[(size_t) i] = gain;
                 if (s != nullptr) s->renderAdd (left, right, n, gain);
+                renderEnvelope (i, left, right, n);
                 // A replaced sound keeps the level it had, so held notes don't jump.
                 for (auto& old : retired)
                     if (old.layer == i) old.source->renderAdd (left, right, n, old.gain);

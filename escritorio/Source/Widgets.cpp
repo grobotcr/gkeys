@@ -336,7 +336,8 @@ void ChannelStrip::mouseUp (const juce::MouseEvent& e)
     }
     if (headerArea.contains (e.getPosition()))
     {
-        if (onEdit) onEdit();
+        if (onOptions) onOptions (localAreaToGlobal (headerArea));
+        else if (onEdit) onEdit();
     }
     else if (soundArea.contains (e.getPosition()))
     {

@@ -12,17 +12,6 @@ final class EffectUnit {
     init(_ type: EffectType, engine: AVAudioEngine, format: AVAudioFormat) {
         self.type = type
         switch type {
-        case .chorus:
-            for (cents, seconds) in [(9.0, 0.017), (-9.0, 0.024)] {
-                let pitch = AVAudioUnitTimePitch()
-                pitch.pitch = Float(cents)
-                let delay = AVAudioUnitDelay()
-                delay.delayTime = seconds
-                delay.feedback = 0
-                delay.wetDryMix = 100
-                delay.lowPassCutoff = 16_000
-                chains.append([pitch, delay])
-            }
         case .delay:
             let delay = AVAudioUnitDelay()
             delay.feedback = 38
@@ -51,7 +40,7 @@ final class EffectUnit {
             distortion.loadFactoryPreset(.multiDecimated2)
             distortion.wetDryMix = 100
             chains.append([distortion])
-        case .none, .tone, .cutoff, .eq, .compressor, .rotator:
+        case .none, .tone, .cutoff, .eq, .compressor, .rotator, .pulse, .chorus:
             break // the series effects live in the channel's fixed stage
         }
         nodes = chains.flatMap { $0 }
@@ -96,7 +85,8 @@ final class EffectSlotNodes {
     }
 
     func apply(_ slot: EffectSlot, bpm: Int, engine: AVAudioEngine, format: AVAudioFormat, queue: DispatchQueue) {
-        let wanted = slot.isOn && !slot.type.isSerial ? slot.type : .none
+        // Series effects and the chorus are done by the channel's own processing.
+        let wanted = slot.isOn && !slot.type.isSerial && slot.type != .chorus ? slot.type : .none
         let level = wanted == .none ? 0 : Float(max(0, min(1, slot.mix)))
         if swapping { pending = (slot, bpm); return }
         if wanted == type {
@@ -172,7 +162,7 @@ final class EffectChain {
     // The series stage, always in place and neutral when unused, so turning these
     // effects on, off or changing them never rewires anything:
     // sampler → EQ (tone + 3 bands) → [compressor | dry] → splitter.
-    private let eq = AVAudioUnitEQ(numberOfBands: 6)
+    private let eq = AVAudioUnitEQ(numberOfBands: 7)
     private let compSplit = AVAudioMixerNode()
     private let compressor = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
@@ -184,7 +174,19 @@ final class EffectChain {
         RotatorAudioUnit.register()
         return AVAudioUnitEffect(audioComponentDescription: RotatorAudioUnit.description)
     }()
-    private var rotatorDSP: RotatorDSP? { (rotator.auAudioUnit as? RotatorAudioUnit)?.dsp }
+    var rotatorDSP: RotatorDSP? { (rotator.auAudioUnit as? RotatorAudioUnit)?.dsp }
+
+    /// Envelope settings and note gates from the MIDI side.
+    func setEnvelope(_ env: ChannelEnvelope) {
+        guard let dsp = rotatorDSP else { return }
+        dsp.envelopeOn = env.isOn
+        dsp.attack = env.attackSeconds
+        dsp.hold = env.holdSeconds
+        dsp.decay = env.decaySeconds
+        dsp.sustain = Float(env.sustain)
+        dsp.release = env.releaseSeconds
+    }
+    func gate(_ on: Bool) { rotatorDSP?.gate(on) }
 
     init(sampler: AVAudioUnitSampler, destination: AVAudioMixerNode, engine: AVAudioEngine) {
         self.sampler = sampler
@@ -225,8 +227,12 @@ final class EffectChain {
             band.frequency = Float(min(20_000, EffectSlot.cutoffHz(cut.value(.a))))
             band.bandwidth = Float(2.0 - 1.85 * cut.value(.b))   // narrower = more resonance
             band.bypass = false
+            let lowCut = cut.value(.c)
+            eq.bands[6].bypass = lowCut < 0.01
+            eq.bands[6].frequency = Float(EffectSlot.lowCutHz(lowCut))
         } else {
             eq.bands[5].bypass = true
+            eq.bands[6].bypass = true
         }
         if let dsp = rotatorDSP {
             if let rot = active.first(where: { $0.type == .rotator }) {
@@ -236,6 +242,22 @@ final class EffectChain {
                 dsp.mix = Float(rot.mix)
             } else {
                 dsp.mix = 0
+            }
+            if let ch = active.first(where: { $0.type == .chorus }) {
+                dsp.chorusMix = Float(ch.mix)
+                dsp.chorusSpeed = Float(ch.value(.a))
+                dsp.chorusDepth = Float(ch.value(.b))
+            } else {
+                dsp.chorusMix = 0
+            }
+            if let pu = active.first(where: { $0.type == .pulse }) {
+                let beats = EffectSlot.divisions[EffectSlot.divisionIndex(pu.value(.a))]
+                dsp.pulseHz = Double(max(40, min(220, bpm))) / 60 / beats
+                dsp.pulseDepth = Float(pu.value(.b))
+                dsp.pulseSoft = Float(pu.value(.c))
+                dsp.pulseOn = true
+            } else {
+                dsp.pulseOn = false
             }
         }
         let eqSlot = active.first { $0.type == .eq }
@@ -264,6 +286,10 @@ final class EffectChain {
         high.frequency = 3_000
         high.gain = 0
         high.bypass = false
+        let lowCut = eq.bands[6]       // Cutoff effect: low filter (high-pass)
+        lowCut.filterType = .highPass
+        lowCut.frequency = 20
+        lowCut.bypass = true
         let cut = eq.bands[5]          // Cutoff effect: resonant low-pass
         cut.filterType = .resonantLowPass
         cut.frequency = 20_000

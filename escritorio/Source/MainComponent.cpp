@@ -184,6 +184,7 @@ MainComponent::MainComponent()
             });
         };
         s->onOpenEffect = [this, i] (int slot, juce::Rectangle<int> area) { showEffectMenu (i, slot, area); };
+        s->onOptions = [this, i] (juce::Rectangle<int> area) { showChannelOptions (i, area); };
         s->onEffectAmount = [this, i] (int slot, double amount)
         {
             editLayer (i, [slot, amount] (gk::Layer& l)
@@ -678,6 +679,109 @@ void MainComponent::showTempoMenu()
     menu->addAndMakeVisible (menu->tap);
     menu->setSize (16 * 2 + 4 * 64 - 6, 202);
     juce::CallOutBox::launchAsynchronously (std::move (menu), tempoButton.getScreenBounds(), nullptr);
+}
+
+void MainComponent::showChannelOptions (int layer, juce::Rectangle<int> screenArea)
+{
+    auto* song = current();
+    if (song == nullptr) return;
+    const auto& l = song->layers[(size_t) layer];
+
+    struct Menu : juce::Component
+    {
+        juce::String title;
+        juce::OwnedArray<juce::Component> parts;
+        juce::Rectangle<int> playArea, envelopeArea;
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (GK::panel);
+            GK::label (g, title, getLocalBounds().reduced (16, 12).withHeight (16));
+            g.setColour (GK::ground);
+            g.fillRoundedRectangle (playArea.toFloat(), 8.0f);
+            g.fillRoundedRectangle (envelopeArea.toFloat(), 8.0f);
+            GK::label (g, "TOCAR", playArea.reduced (12, 8).withHeight (16));
+            GK::label (g, "ENVOLVENTE (AHDSR)", envelopeArea.reduced (12, 8).withHeight (16));
+        }
+    };
+    auto menu = std::make_unique<Menu>();
+    auto* raw = menu.get();
+    menu->title = juce::String::fromUTF8 ("OPCIONES DEL CANAL · ") + gk::stripNames[layer];
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const int width = 5 * 96 + 24;
+    auto colour = GK::strips[layer];
+
+    auto toggle = [&] (const juce::String& text, bool on, int x, int y, int w, std::function<void (gk::Layer&)> flip)
+    {
+        auto* b = new FlatButton (text);
+        b->fill = on ? colour : GK::raised;
+        b->ink = on ? juce::Colour (0xff121212) : GK::text;
+        b->setBounds (x, y, w, 40);
+        b->onClick = [safe, layer, flip, b, colour]
+        {
+            if (safe == nullptr) return;
+            safe->editLayer (layer, flip);
+            const bool now = b->fill != colour;
+            b->fill = now ? colour : GK::raised;
+            b->ink = now ? juce::Colour (0xff121212) : GK::text;
+            b->repaint();
+        };
+        raw->parts.add (b);
+        raw->addAndMakeVisible (b);
+        return b;
+    };
+    auto knob = [&] (const juce::String& name, double value, double fallback, int x, int y,
+                     std::function<juce::String (double)> text, std::function<void (gk::Layer&, double)> set)
+    {
+        auto* k = new ParamKnob();
+        k->name = name;
+        k->colour = colour;
+        k->value = value;
+        k->defaultValue = fallback;
+        k->text = text;
+        k->onChange = [safe, layer, set] (double v) { if (safe != nullptr) safe->editLayer (layer, [set, v] (gk::Layer& t) { set (t, v); }); };
+        k->setBounds (x, y, 96, 106);
+        raw->parts.add (k);
+        raw->addAndMakeVisible (k);
+    };
+    auto seconds = [] (double shortest, double longest)
+    {
+        return [shortest, longest] (double v)
+        {
+            const double s = gk::envelopeSeconds (v, shortest, longest);
+            return s < 1.0 ? juce::String (juce::roundToInt (s * 1000.0)) + " ms" : juce::String (s, 2) + " s";
+        };
+    };
+
+    int y = 36;
+    menu->playArea = { 12, y, width - 24, 130 };
+    toggle ("Mono", l.mono, 24, y + 30, 120, [] (gk::Layer& t) { t.mono = ! t.mono; });
+    toggle ("Sin pedal", l.noPedal, 24, y + 78, 120, [] (gk::Layer& t) { t.noPedal = ! t.noPedal; });
+    knob ("Sensibilidad", l.touch, 1.0, 170, y + 20, [] (double v) { return v < 0.01 ? juce::String ("Fija") : juce::String (juce::roundToInt (v * 100.0)) + "%"; },
+          [] (gk::Layer& t, double v) { t.touch = v; });
+    y += 130 + 10;
+    menu->envelopeArea = { 12, y, width - 24, 186 };
+    toggle ("Activa", l.envelopeOn, width - 24 - 120, y + 4, 120,
+            [] (gk::Layer& t) { t.envelopeOn = ! t.envelopeOn; });
+    const int ky = y + 64;
+    knob ("Ataque", l.attack, 0.0, 12, ky, seconds (0.002, 4.0), [] (gk::Layer& t, double v) { t.attack = v; });
+    knob ("Hold", l.hold, 0.0, 12 + 96, ky, [] (double v) { return juce::String (v * 2.0, 2) + " s"; }, [] (gk::Layer& t, double v) { t.hold = v; });
+    knob ("Decay", l.decay, 0.5, 12 + 2 * 96, ky, seconds (0.01, 4.0), [] (gk::Layer& t, double v) { t.decay = v; });
+    knob ("Sustain", l.sustain, 1.0, 12 + 3 * 96, ky, [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; },
+          [] (gk::Layer& t, double v) { t.sustain = v; });
+    knob ("Release", l.release, 0.55, 12 + 4 * 96, ky, seconds (0.02, 6.0), [] (gk::Layer& t, double v) { t.release = v; });
+    y += 186 + 10;
+    auto* edit = new FlatButton (juce::String::fromUTF8 ("Editar canción…"));
+    edit->setBounds (12, y, width - 24, 40);
+    edit->onClick = [safe, edit]
+    {
+        if (auto* box = edit->findParentComponentOfClass<juce::CallOutBox>()) box->dismiss();
+        if (safe != nullptr) safe->openEditor();
+    };
+    menu->parts.add (edit);
+    menu->addAndMakeVisible (edit);
+    y += 48;
+    menu->setSize (width, y + 4);
+    juce::CallOutBox::launchAsynchronously (std::move (menu), screenArea, nullptr);
 }
 
 void MainComponent::showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea)

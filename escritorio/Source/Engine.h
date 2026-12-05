@@ -98,6 +98,23 @@ private:
     };
     std::array<float, 8> renderedGain {};
 
+    // Channel volume envelope (AHDSR). While it releases, the notes keep sounding;
+    // they are let go when the envelope reaches silence.
+    struct Envelope
+    {
+        int held = 0;           // keys held on the channel
+        int stage = 0;          // 0 idle, 1 attack, 2 hold, 3 decay/sustain, 4 release
+        float gain = 0.0f;
+        double holdLeft = 0.0;
+        std::array<bool, 128> pending {};  // notes waiting for the release to end
+    };
+    std::array<Envelope, 8> envelopes;
+    bool sustainDown = false;
+    void envelopeNoteOn (int layer);
+    void envelopeNoteOff (int layer);
+    void flushPending (int layer);
+    void renderEnvelope (int layer, float* l, float* r, int n);
+
     struct FxVoice
     {
         std::shared_ptr<juce::AudioBuffer<float>> sample;  // stereo

@@ -447,12 +447,49 @@ final class AudioRig {
         timer.resume()
     }
 
+    // MARK: - Channel envelope
+
+    private var envHeld = [Int](repeating: 0, count: 8)
+    private var envPending = [Set<Int>](repeating: [], count: 8)
+    private var envRelease = [DispatchWorkItem?](repeating: nil, count: 8)
+    private var pedalDown = false
+
+    private func envelopeNoteOn(_ i: Int) {
+        if envHeld[i] == 0 {
+            envRelease[i]?.cancel()
+            envRelease[i] = nil
+            flushPending(i)          // notes still releasing are let go now
+            chains[currentBank][i].gate(true)
+        }
+        envHeld[i] += 1
+    }
+
+    private func envelopeNoteOff(_ i: Int, layer: Layer) {
+        envHeld[i] = max(0, envHeld[i] - 1)
+        if envHeld[i] == 0 && !(pedalDown && !layer.ignoresPedal) { startRelease(i, layer: layer) }
+    }
+
+    private func startRelease(_ i: Int, layer: Layer) {
+        chains[currentBank][i].gate(false)
+        envRelease[i]?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.flushPending(i) }
+        envRelease[i] = work
+        queue.asyncAfter(deadline: .now() + layer.env.releaseSeconds, execute: work)
+    }
+
+    private func flushPending(_ i: Int) {
+        for n in envPending[i] { stop(i, n) }
+        envPending[i].removeAll()
+    }
+
     // MARK: - Effects
 
     private func applyEffects(bank: Int, song: Song) {
         guard chains.count == 2 else { return }
         for (i, layer) in song.layers.enumerated() {
             chains[bank][i].apply(layer.fx, bpm: song.bpm, engine: engine, queue: queue)
+            chains[bank][i].setEnvelope(layer.env)
+            if !layer.env.isOn && !envPending[i].isEmpty { flushPending(i) }
         }
     }
 
@@ -633,7 +670,12 @@ final class AudioRig {
             for index in 0..<12 where fxPlaying.contains(index) { stopFxNow(index) }
             droneKey = nil
             stopMidiEffects()
-            for layer in 0..<8 { sounding[layer] = [:] }
+            for layer in 0..<8 {
+                sounding[layer] = [:]
+                envRelease[layer]?.cancel()
+                envPending[layer].removeAll()
+                envHeld[layer] = 0
+            }
             noteCount = 0
             DispatchQueue.main.async { [weak self] in self?.onNotes?(0) }
         }
@@ -687,9 +729,21 @@ final class AudioRig {
                     }
                     let notes = expand(played, input: note, effect: effect, song: song)
                     if let previous = sounding[i][note] { for n in previous { stop(i, n) } }
+                    if layer.isMono {
+                        // One note at a time: the new key replaces the others.
+                        for (other, playing) in sounding[i] where other != note {
+                            for n in playing { stop(i, n) }
+                            sounding[i][other] = nil
+                            if layer.env.isOn { envHeld[i] = max(0, envHeld[i] - 1) }
+                        }
+                        flushPending(i)
+                    }
+                    if layer.env.isOn { envelopeNoteOn(i) }
                     sounding[i][note] = notes
+                    // Touch sensitivity: 0 plays every note at the same level.
+                    let velocity = UInt8(max(1, min(127, (layer.touchSense * Double(b) + (1 - layer.touchSense) * 100).rounded())))
                     if hasSound[currentBank][i] {
-                        for n in notes { banks[currentBank][i].startNote(UInt8(n), withVelocity: b, onChannel: 0) }
+                        for n in notes { banks[currentBank][i].startNote(UInt8(n), withVelocity: velocity, onChannel: 0) }
                     }
                 }
                 noteCount += 1
@@ -711,7 +765,13 @@ final class AudioRig {
                     for (i, layer) in song.layers.enumerated() {
                         arpRelease(i, input: note)
                         if let notes = sounding[i].removeValue(forKey: note) {
-                            for n in notes { stop(i, n) }
+                            if layer.env.isOn {
+                                // With an envelope the notes wait for its release to end.
+                                envPending[i].formUnion(notes)
+                                envelopeNoteOff(i, layer: layer)
+                            } else {
+                                for n in notes { stop(i, n) }
+                            }
                         } else {
                             stop(i, note + noteShift[note] + layer.transpose + soundShifts[i] * 12)
                         }
@@ -721,7 +781,15 @@ final class AudioRig {
                 DispatchQueue.main.async { [weak self] in self?.onNotes?(self?.noteCount ?? 0) }
             case 0xB0:
                 if a == 64 {
-                    for bank in banks { for sampler in bank { sampler.sendController(a, withValue: b, onChannel: 0) } }
+                    pedalDown = b >= 64
+                    for i in 0..<8 {
+                        // "Sin pedal" channels ignore it.
+                        let ignore = song?.layers[i].ignoresPedal ?? false
+                        for bank in banks { bank[i].sendController(a, withValue: ignore ? 0 : b, onChannel: 0) }
+                        if !pedalDown, let layer = song?.layers[i], layer.env.isOn, envHeld[i] == 0, !envPending[i].isEmpty {
+                            startRelease(i, layer: layer)
+                        }
+                    }
                 } else if a != 0 && a != 32 && a != 120 && a != 123 {
                     let event = MIDIEventInfo(kind: "cc", channel: Int(channel), number: Int(a), value: Int(b))
                     DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }

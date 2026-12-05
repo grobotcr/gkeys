@@ -52,9 +52,12 @@ private:
         // Rotator (rotary speaker): horn and drum phases and speeds.
         double hornPhase = 0.0, drumPhase = 0.0, hornSpeed = 0.8, drumSpeed = 0.7;
         float crossover = 0.0f;
+        double pulsePhase = 0.0;
+        float pulseGain = 1.0f;
     };
     void reset (Slot&, int type);
-    void chorus (Slot&, float* l, float* r, int n, float mix);
+    void chorus (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix);
+    void pulse (Slot&, const gk::EffectSlot&, float* l, float* r, int n, int bpm);
     void delay (Slot&, const gk::EffectSlot&, float* l, float* r, int n, float mix, int bpm);
     void reverb (Slot&, float* l, float* r, int n, float mix);
     void shimmer (Slot&, float* l, float* r, int n, float mix);

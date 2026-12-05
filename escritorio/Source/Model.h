@@ -2,6 +2,7 @@
 #include <juce_core/juce_core.h>
 #include <array>
 #include <map>
+#include <cmath>
 #include <vector>
 
 namespace gk
@@ -26,7 +27,7 @@ juce::String soundName (const SoundRef&);
 juce::String formatLabel (const juce::String& kind); // "SF2", "SFZ", "WAV"
 
 /// Audio effects, in the same order and with the same ids as the iPad app.
-enum EffectType { fxNone = 0, fxTone, fxCutoff, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, fxRotator, effectTypeCount };
+enum EffectType { fxNone = 0, fxTone, fxCutoff, fxEq, fxCompressor, fxChorus, fxDelay, fxHall, fxSpace, fxShimmer, fxBitcrusher, fxRotator, fxPulse, effectTypeCount };
 extern const char* const effectIds[effectTypeCount];
 juce::String effectLabel (int type);
 juce::String effectShortLabel (int type); // fits a channel strip
@@ -50,13 +51,13 @@ struct EffectSlot
 /// A starting point for each effect.
 EffectSlot effectDefaults (int type);
 /// Effects that change the sound itself (in series) rather than adding to it.
-inline bool effectIsSerial (int type) { return type == fxTone || type == fxCutoff || type == fxEq || type == fxCompressor || type == fxRotator; }
+inline bool effectIsSerial (int type) { return type == fxTone || type == fxCutoff || type == fxEq || type == fxCompressor || type == fxRotator || type == fxPulse; }
 
 /// The knobs of an effect; the first one is the knob on the channel strip.
 struct EffectParam
 {
     enum Field { mix, a, b, c };
-    enum Format { percent, decibels, tone, division, hertz, speed, balance };
+    enum Format { percent, decibels, tone, division, hertz, speed, balance, lowCut };
     Field field;
     juce::String name;
     Format format;
@@ -70,6 +71,10 @@ constexpr int delayDivisionCount = 7;
 double delayDivisionBeats (double value);
 /// Cutoff knob (0-1) to Hz, 80 Hz to 20 kHz.
 double cutoffHz (double value);
+/// Low filter knob (0-1) to Hz, 20 Hz to 2 kHz (0 = off).
+double lowCutHz (double value);
+/// Envelope knobs (0-1) to seconds.
+inline double envelopeSeconds (double v, double shortest, double longest) { return shortest * std::pow (longest / shortest, juce::jlimit (0.0, 1.0, v)); }
 int delayDivisionIndex (double value);
 
 struct MidiEffectSlot
@@ -99,6 +104,13 @@ struct Layer
     MidiEffectSlot midiEffect;
     int lowKey = 0;
     int highKey = 127;
+    // Playing options of the channel.
+    bool mono = false;        // one note at a time
+    bool noPedal = false;     // ignores the sustain pedal
+    double touch = 1.0;       // velocity sensitivity: 0 = every note at the same level
+    // Volume envelope of the channel, over the sound's own (AHDSR, each 0-1).
+    bool envelopeOn = false;
+    double attack = 0.0, hold = 0.0, decay = 0.5, sustain = 1.0, release = 0.55;
     int transpose = 0;
     bool muted = false;
 };

@@ -81,6 +81,7 @@ public:
     std::function<void (int slot)> onToggleEffect;
     std::function<void (int slot, juce::Rectangle<int> screenArea)> onOpenEffect;
     std::function<void (int slot, double amount)> onEffectAmount;   // slots 1-3
+    std::function<void (juce::Rectangle<int> screenArea)> onOptions;  // the channel's name
     juce::Rectangle<int> effectScreenArea (int slot) const { return localAreaToGlobal (effectAreas[(size_t) slot]); }
 
     void paint (juce::Graphics&) override;

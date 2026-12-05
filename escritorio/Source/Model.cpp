@@ -154,7 +154,7 @@ juce::File dataFolder()
     return dir;
 }
 
-const char* const effectIds[effectTypeCount] = { "none", "tone", "cutoff", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher", "rotator" };
+const char* const effectIds[effectTypeCount] = { "none", "tone", "cutoff", "eq", "compressor", "chorus", "delay", "hall", "space", "shimmer", "bitcrusher", "rotator", "pulse" };
 const char* const arpRateNames[4] = { "1/4", "1/8", "1/8 T", "1/16" };
 const char* const midiEffectIds[midiEffectTypeCount] = { "none", "octaveUp", "octaveDown", "easyChord", "arpeggiator" };
 
@@ -173,6 +173,7 @@ juce::String effectLabel (int type)
         case fxShimmer: return "Shimmer";
         case fxBitcrusher: return "Bitcrusher";
         case fxRotator: return "Rotator";
+        case fxPulse: return "Pulse";
         default: return juce::String::fromUTF8 ("Vacío");
     }
 }
@@ -199,16 +200,17 @@ EffectSlot effectDefaults (int type)
     switch (type)
     {
         case fxTone: s.mix = 1.0; break;
-        case fxCutoff: s.mix = 1.0; s.a = 0.7; s.b = 0.25; break;
+        case fxCutoff: s.mix = 1.0; s.a = 0.7; s.b = 0.25; s.c = 0.0; break;
         case fxEq: s.mix = 1.0; break;
         case fxCompressor: s.mix = 1.0; s.a = 0.4; break;
-        case fxChorus: s.mix = 0.5; break;
         case fxDelay: s.mix = 0.3; s.a = 0.5; s.b = 0.42; break;
         case fxHall: s.mix = 0.35; break;
         case fxSpace: s.mix = 0.45; break;
         case fxShimmer: s.mix = 0.4; break;
         case fxBitcrusher: s.mix = 0.5; break;
         case fxRotator: s.mix = 1.0; s.a = 0.0; s.b = 0.5; s.c = 0.2; break;
+        case fxPulse: s.mix = 1.0; s.a = 0.33; s.b = 0.8; s.c = 0.3; break;
+        case fxChorus: s.mix = 0.5; s.a = 0.3; s.b = 0.5; break;
         default: s.mix = 0.0; break;
     }
     return s;
@@ -221,7 +223,9 @@ std::vector<EffectParam> effectParams (int type)
     {
         case fxNone: return {};
         case fxTone: return { { P::a, "Tono", P::tone } };
-        case fxCutoff: return { { P::a, "Cutoff", P::hertz }, { P::b, "Resonancia", P::percent } };
+        case fxCutoff: return { { P::a, "Cutoff", P::hertz }, { P::b, "Resonancia", P::percent }, { P::c, "Low filter", P::lowCut } };
+        case fxChorus: return { { P::mix, "Mezcla", P::percent }, { P::a, "Velocidad", P::percent }, { P::b, "Profundidad", P::percent } };
+        case fxPulse: return { { P::a, "Tiempo", P::division }, { P::b, "Profundidad", P::percent }, { P::c, "Suavidad", P::percent } };
         case fxEq: return { { P::a, "Graves", P::decibels }, { P::b, "Medios", P::decibels }, { P::c, "Agudos", P::decibels } };
         case fxCompressor: return { { P::a, "Intensidad", P::percent }, { P::mix, "Cantidad", P::percent } };
         case fxDelay: return { { P::mix, "Volumen", P::percent }, { P::a, "Tiempo", P::division }, { P::b, "Repeticiones", P::percent } };
@@ -254,6 +258,7 @@ void setEffectValue (EffectSlot& s, EffectParam::Field f, double v)
     }
 }
 
+double lowCutHz (double value) { return 20.0 * std::pow (2000.0 / 20.0, juce::jlimit (0.0, 1.0, value)); }
 double cutoffHz (double value) { return 80.0 * std::pow (20000.0 / 80.0, juce::jlimit (0.0, 1.0, value)); }
 
 int delayDivisionIndex (double value)
@@ -275,6 +280,12 @@ juce::String effectValueText (const EffectParam& p, double v)
         {
             const double db = (v - 0.5) * 24.0;
             return std::abs (db) < 0.25 ? juce::String ("0 dB") : (db > 0 ? "+" : "") + juce::String (db, 1) + " dB";
+        }
+        case EffectParam::lowCut:
+        {
+            if (v < 0.01) return juce::String ("Apagado");
+            const double hz = lowCutHz (v);
+            return hz >= 1000.0 ? juce::String (hz / 1000.0, 1) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz";
         }
         case EffectParam::speed: return v < 0.5 ? juce::String ("Lenta") : juce::String::fromUTF8 ("Rápida");
         case EffectParam::balance:
@@ -366,6 +377,17 @@ static juce::var layerToVar (const Layer& l)
     midi->setProperty ("rate", l.midiEffect.rate);
     o->setProperty ("midiEffect", juce::var (midi));
     o->setProperty ("lowKey", l.lowKey);
+    o->setProperty ("mono", l.mono);
+    o->setProperty ("noPedal", l.noPedal);
+    o->setProperty ("touch", l.touch);
+    auto* env = new juce::DynamicObject();
+    env->setProperty ("isOn", l.envelopeOn);
+    env->setProperty ("attack", l.attack);
+    env->setProperty ("hold", l.hold);
+    env->setProperty ("decay", l.decay);
+    env->setProperty ("sustain", l.sustain);
+    env->setProperty ("release", l.release);
+    o->setProperty ("envelope", juce::var (env));
     o->setProperty ("highKey", l.highKey);
     o->setProperty ("transpose", l.transpose);
     o->setProperty ("muted", l.muted);
@@ -415,6 +437,20 @@ static Layer layerFromVar (const juce::var& v, Layer fallback)
     }
     l.volume = juce::jlimit (0.0, 1.0, (double) v.getProperty ("volume", fallback.volume));
     l.lowKey = juce::jlimit (0, 127, (int) v.getProperty ("lowKey", 0));
+    l.mono = (bool) v.getProperty ("mono", false);
+    l.noPedal = (bool) v.getProperty ("noPedal", false);
+    l.touch = juce::jlimit (0.0, 1.0, (double) v.getProperty ("touch", 1.0));
+    auto env = v.getProperty ("envelope", {});
+    if (env.isObject())
+    {
+        auto get = [&env] (const char* key, double fallback) { return juce::jlimit (0.0, 1.0, (double) env.getProperty (key, fallback)); };
+        l.envelopeOn = (bool) env.getProperty ("isOn", false);
+        l.attack = get ("attack", 0.0);
+        l.hold = get ("hold", 0.0);
+        l.decay = get ("decay", 0.5);
+        l.sustain = get ("sustain", 1.0);
+        l.release = get ("release", 0.55);
+    }
     l.highKey = juce::jlimit (l.lowKey, 127, (int) v.getProperty ("highKey", 127));
     l.transpose = juce::jlimit (-24, 24, (int) v.getProperty ("transpose", 0));
     l.muted = (bool) v.getProperty ("muted", false);

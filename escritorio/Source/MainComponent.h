@@ -46,6 +46,7 @@ private:
     void showTempoMenu();
     void setTempo (int bpm);
     void showEffectMenu (int layer, int slot, juce::Rectangle<int> screenArea);
+    void showChannelOptions (int layer, juce::Rectangle<int> screenArea);
     void editLayer (int layer, std::function<void (gk::Layer&)> change);
     std::vector<double> tapTimes;
     void setShowingNotes (bool);

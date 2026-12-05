@@ -1,4 +1,4 @@
-G-KEYS PARA TABLET ANDROID · prueba 0.21
+G-KEYS PARA TABLET ANDROID · prueba 0.22
 
 Es la misma app de escritorio (escenario, 8 canales, pad de tonalidad, notas y
 biblioteca de sonidos), adaptada para pantalla táctil en horizontal.
@@ -125,3 +125,13 @@ NOVEDADES 0.21
   Balance (más graves o más agudos), Distancia (del micrófono) y Mezcla.
 - Controles MIDI: "Rotator: lenta / rápida" cambia la velocidad de todos los
   Rotator de la canción con un botón o pedal.
+
+NOVEDADES 0.22
+- Efecto nuevo: Pulse (corta el sonido en ritmo, al tempo). Perillas: Tiempo,
+  Profundidad y Suavidad.
+- Chorus con Velocidad y Profundidad. Cutoff con "Low filter" (quita graves).
+- Opciones del canal: Toca en el nombre del canal (arriba de la tira):
+  Mono (una nota a la vez), Sin pedal (el canal ignora el pedal), Sensibilidad
+  al toque (en 0 todas las notas suenan igual) y Envolvente AHDSR (Ataque,
+  Hold, Decay, Sustain, Release) para entradas suaves y colas largas.
+  "Editar canción…" sigue ahí.

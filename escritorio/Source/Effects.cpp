@@ -78,6 +78,8 @@ void ChannelEffects::reset (Slot& s, int type)
     s.lastA = s.lastB = s.lastC = -1.0;
     s.envelope = 0.0f;
     s.crossover = 0.0f;
+    s.pulsePhase = 0.0;
+    s.pulseGain = 1.0f;
     s.hornSpeed = 0.8;
     s.drumSpeed = 0.7;
     juce::Reverb::Parameters p;
@@ -145,7 +147,8 @@ void ChannelEffects::run (Slot& s, const gk::EffectSlot& p, int type, float* l, 
         case gk::fxRotator: rotator (s, p, l, r, n, mix); break;
         case gk::fxEq: equalize (s, p, l, r, n, mix); break;
         case gk::fxCompressor: compress (s, p, l, r, n, mix); break;
-        case gk::fxChorus: chorus (s, l, r, n, mix); break;
+        case gk::fxChorus: chorus (s, p, l, r, n, mix); break;
+        case gk::fxPulse: pulse (s, p, l, r, n, bpm); break;
         case gk::fxDelay: delay (s, p, l, r, n, mix, bpm); break;
         case gk::fxHall:
         case gk::fxSpace: reverb (s, l, r, n, mix); break;
@@ -155,11 +158,12 @@ void ChannelEffects::run (Slot& s, const gk::EffectSlot& p, int type, float* l, 
     }
 }
 
-void ChannelEffects::chorus (Slot& s, float* l, float* r, int n, float mix)
+void ChannelEffects::chorus (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)
 {
-    // Two voices swept slowly around 12 ms, one per side.
-    const float base = (float) rate * 0.012f, depth = (float) rate * 0.004f;
-    const float step = juce::MathConstants<float>::twoPi * 0.7f / (float) rate;
+    // Two voices swept around 12 ms, one per side. Velocidad 0.1-4 Hz, Profundidad 0.5-6 ms.
+    const float speed = 0.1f * std::pow (40.0f, (float) juce::jlimit (0.0, 1.0, p.a));
+    const float base = (float) rate * 0.012f, depth = (float) rate * (0.0005f + 0.0055f * (float) juce::jlimit (0.0, 1.0, p.b));
+    const float step = juce::MathConstants<float>::twoPi * speed / (float) rate;
     for (int i = 0; i < n; ++i)
     {
         s.chorus.push (l[i], r[i]);
@@ -286,10 +290,24 @@ void ChannelEffects::cutoff (Slot& s, const gk::EffectSlot& p, float* l, float* 
         s.filters[0].setCoefficients (c);
         s.filters[1].setCoefficients (c);
     }
+    // Low filter: removes lows below 20 Hz to 2 kHz.
+    const bool lowCut = p.c >= 0.01;
+    if (lowCut && p.c != s.lastC)
+    {
+        s.lastC = p.c;
+        const auto h = juce::IIRCoefficients::makeHighPass (rate, gk::lowCutHz (p.c), 0.707);
+        s.filters[2].setCoefficients (h);
+        s.filters[3].setCoefficients (h);
+    }
     std::copy (l, l + n, wetL.begin());
     std::copy (r, r + n, wetR.begin());
     s.filters[0].processSamples (wetL.data(), n);
     s.filters[1].processSamples (wetR.data(), n);
+    if (lowCut)
+    {
+        s.filters[2].processSamples (wetL.data(), n);
+        s.filters[3].processSamples (wetR.data(), n);
+    }
     // Resonance raises the level around the cutoff; keep the overall level steady.
     const float trim = 1.0f / (1.0f + (float) juce::jlimit (0.0, 1.0, p.b) * 1.2f);
     for (int i = 0; i < n; ++i) { wetL[(size_t) i] *= trim; wetR[(size_t) i] *= trim; }
@@ -342,6 +360,26 @@ void ChannelEffects::rotator (Slot& s, const gk::EffectSlot& p, float* l, float*
         wetR[(size_t) i] = (hornR * hornGain + drumR * drumGain) * (1.0f - room) + mono * room;
     }
     blend (wetL.data(), wetR.data(), l, r, n, mix);
+}
+
+void ChannelEffects::pulse (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, int bpm)
+{
+    // Cuts the sound in rhythm at the song's tempo: on for half of each step, then down
+    // by Profundidad. Suavidad rounds the edges (0 = hard gate, 1 = gentle wave).
+    const double beats = gk::delayDivisionBeats (p.a);
+    const double step = (double) juce::jlimit (40, 220, bpm) / 60.0 / beats / rate; // cycles per sample
+    const float depth = (float) juce::jlimit (0.0, 1.0, p.b);
+    const float soft = (float) juce::jlimit (0.0, 1.0, p.c);
+    const float glide = 1.0f - std::exp (-1.0f / (float) (rate * (0.001 + 0.03 * soft)));
+    for (int i = 0; i < n; ++i)
+    {
+        s.pulsePhase += step;
+        if (s.pulsePhase >= 1.0) s.pulsePhase -= 1.0;
+        const float gate = s.pulsePhase < 0.5 ? 1.0f : 1.0f - depth;
+        s.pulseGain += (gate - s.pulseGain) * glide;
+        l[i] *= s.pulseGain;
+        r[i] *= s.pulseGain;
+    }
 }
 
 void ChannelEffects::equalize (Slot& s, const gk::EffectSlot& p, float* l, float* r, int n, float mix)

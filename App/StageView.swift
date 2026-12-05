@@ -402,12 +402,7 @@ struct StageView: View {
         let color = GK.strips[index]
         let dimmed = layer.isMuted || layer.volume <= 0.001
         return VStack(spacing: 0) {
-            Button { showingEditor = true } label: {
-                Text(Song.stripNames[index]).font(GK.font(13, .bold)).tracking(0.5)
-                    .foregroundStyle(Color(white: 0.07)).lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 30).background(color)
-            }.buttonStyle(.plain)
+            ChannelHeader(index: index, layer: layer, color: color, editSong: { showingEditor = true })
 
             Button { pickerTarget = SoundTarget(id: index) } label: {
                 VStack(alignment: .leading, spacing: 2) {
